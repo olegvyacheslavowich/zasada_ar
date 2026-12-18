@@ -503,7 +503,13 @@ class HybridNet extends Net {
       if (t !== T + '/h') return;
       let d; try { d = JSON.parse(buf.toString()); } catch (e) { return; }
       if (!d || !d.from || !d.m) return;
-      if (d.m.t === '_bye') { this.relayClients.delete(d.from); return this.emit('leave', d.from); }
+      this.relayConn = this.relayConn || {};
+      if (d.m.t === '_bye') {
+        // «прощание» приходит и от запасных подключений игрока, которые он закрыл при входе — их игнорируем
+        if (!this.relayClients.has(d.from) || (d.conn && this.relayConn[d.from] && d.conn !== this.relayConn[d.from])) return;
+        this.relayClients.delete(d.from); return this.emit('leave', d.from);
+      }
+      if (d.conn) this.relayConn[d.from] = d.conn;
       this.relayClients.add(d.from); this.emit('msg', d.m, d.from);
     });
     cl.publish(T + '/meta', JSON.stringify({ ts: Date.now() }), { retain: true, qos: 1 });
@@ -520,7 +526,7 @@ class HybridNet extends Net {
       let done = false, pending = 1 + MQTT_BROKERS.length, notFound = false;
       const fail = e => { console.warn('канал не сработал:', e && e.message); if (e && e.message === 'notfound') notFound = true; if (--pending === 0 && !done) rej(new Error(notFound ? 'Игра с таким кодом не найдена' : 'Игра с таким кодом не отвечает. Проверь код и интернет на обоих телефонах')); };
       const win = (via, cl) => {
-        if (done) { if (cl) cl.end(true); return; }
+        if (done) { if (cl) cl.end(false); return; }
         done = true; this.via = via;
         if (via === 'P2P') this.myId = this.peer.id;                    // хост знает нас по id PeerJS
         else { this.relay = cl; try { this.peer && this.peer.destroy(); } catch (e) {} this.peer = null; }
@@ -546,9 +552,11 @@ class HybridNet extends Net {
   }
   async relayJoin(url) {
     const T = this.T;
-    const cl = await mqttConnect(url, { will: { topic: T + '/h', payload: JSON.stringify({ from: this.myId, m: { t: '_bye' } }), qos: 0 } }, 10000);
+    const conn = Math.random().toString(36).slice(2, 8);
+    const cl = await mqttConnect(url, { will: { topic: T + '/h', payload: JSON.stringify({ from: this.myId, conn, m: { t: '_bye' } }), qos: 0 } }, 10000);
+    cl.connId = conn;
     const meta = await readRetained(cl, T + '/meta', 5000);
-    if (!meta || this.via) { cl.end(true); return null; }
+    if (!meta || this.via) { cl.end(false); return null; }               // мягкое закрытие: брокер не рассылает «прощание»
     cl.subscribe(T + '/a', { qos: 1 });
     cl.on('message', (t, buf) => {
       if (this.relay !== cl) return;
@@ -561,7 +569,7 @@ class HybridNet extends Net {
 
   toHost(m) {
     if (this.via === 'P2P') { this.hostConn && this.hostConn.open && this.hostConn.send(m); }
-    else if (this.relay) this.relay.publish(this.T + '/h', JSON.stringify({ from: this.myId, m }), { qos: 1 });
+    else if (this.relay) this.relay.publish(this.T + '/h', JSON.stringify({ from: this.myId, conn: this.relay.connId, m }), { qos: 1 });
   }
   broadcast(m) {
     for (const c of this.conns.values()) if (c.open) c.send(m);
