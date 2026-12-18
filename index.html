@@ -321,7 +321,8 @@
 <script src="vendor/cv.js"></script>
 <script src="vendor/qrcode/qrcode.js"></script>
 <script src="vendor/aruco.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
+<script src="vendor/peerjs/peerjs.min.js"></script>
+<script src="vendor/mqtt/mqtt.min.js"></script>
 <script src="looks.js"></script>
 <script src="fx.js"></script>
 <script>
@@ -429,41 +430,129 @@ class Net {
   on(ev, fn) { this.handlers[ev] = fn; }
   emit(ev, ...a) { this.handlers[ev] && this.handlers[ev](...a); }
 }
-class PeerNet extends Net {
-  host(code) {
+// Сеть «два канала»: напрямую через WebRTC (PeerJS) и запасной — через публичный MQTT-брокер по wss.
+// Напрямую быстрее, но часто не пробивается: изоляция клиентов в Wi‑Fi, мобильный интернет, разные сети.
+// Запасной канал работает везде, где открываются сайты (задержка ~0.1–0.3 с — для лазертага достаточно).
+const MQTT_BROKERS = params.get('broker') ? [params.get('broker')] : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+const topicOf = code => 'zasada-ar/v1/' + code;
+function mqttConnect(url, opts = {}, timeout = 6000) {
+  return new Promise((res, rej) => {
+    if (!window.mqtt) return rej(new Error('нет mqtt'));
+    const cl = mqtt.connect(url, { clientId: 'zas_' + Math.random().toString(36).slice(2, 10), clean: true, connectTimeout: timeout, reconnectPeriod: 2000, keepalive: 20, ...opts });
+    const to = setTimeout(() => { cl.end(true); rej(new Error('timeout ' + url)); }, timeout);
+    cl.once('connect', () => { clearTimeout(to); res(cl); });
+    cl.once('error', e => { clearTimeout(to); cl.end(true); rej(e); });
+  });
+}
+// ждём сохранённое (retained) сообщение в топике: есть ли уже игра с таким кодом
+function readRetained(cl, topic, ms = 900) {
+  return new Promise(res => {
+    let done = false; const fin = v => { if (!done) { done = true; cl.removeListener('message', on); res(v); } };
+    const on = (t, buf) => { if (t === topic) fin(buf.length ? buf.toString() : null); };
+    cl.on('message', on); cl.subscribe(topic); setTimeout(() => fin(null), ms);
+  });
+}
+class HybridNet extends Net {
+  constructor() { super(); this.brokers = []; this.relayClients = new Set(); this.via = ''; }
+
+  /* ---------- хост ---------- */
+  async host(code) {
+    this.isHost = true; this.myId = 'host'; this.T = topicOf(code);
+    const peerP = this.peerHost(code).then(() => true, e => { if (e.message === 'busy') throw e; console.warn('P2P недоступен', e); return false; });
+    const relays = await Promise.allSettled(MQTT_BROKERS.map(u => this.relayHost(u)));
+    if (relays.some(r => r.status === 'rejected' && r.reason && r.reason.message === 'busy')) { this.close(); throw new Error('busy'); }
+    let peerOk;
+    try { peerOk = await peerP; } catch (e) { this.close(); throw e; }
+    if (!peerOk && !this.brokers.length) throw new Error('нет связи с сервером. Проверь интернет');
+    this.via = [peerOk && 'P2P', this.brokers.length && 'сервер'].filter(Boolean).join(' + ');
+  }
+  peerHost(code) {
     return new Promise((res, rej) => {
-      if (!window.Peer) return rej(new Error('Не загрузилась сетевая библиотека. Нужен интернет при входе.'));
-      this.isHost = true; this.myId = 'host';
+      if (!window.Peer) return rej(new Error('нет PeerJS'));
       const p = this.peer = new Peer(PEER_PREFIX + code, { debug: 0 });
-      p.on('open', () => res());
-      p.on('error', e => { if (e.type === 'unavailable-id') rej(new Error('busy')); else this.emit('error', e); rej(e); });
+      const to = setTimeout(() => rej(new Error('PeerJS timeout')), 7000);
+      p.on('open', () => { clearTimeout(to); res(); });
+      p.on('error', e => { clearTimeout(to); rej(e.type === 'unavailable-id' ? new Error('busy') : e); });
       p.on('connection', c => {
         c.on('open', () => this.conns.set(c.peer, c));
         c.on('data', d => this.emit('msg', d, c.peer));
         c.on('close', () => { this.conns.delete(c.peer); this.emit('leave', c.peer); });
       });
-      p.on('disconnected', () => p.reconnect());
+      p.on('disconnected', () => { try { p.reconnect(); } catch (e) {} });
     });
   }
-  join(code) {
+  async relayHost(url) {
+    const T = this.T;
+    const cl = await mqttConnect(url, { will: { topic: T + '/meta', payload: '', retain: true, qos: 1 } });
+    const prev = await readRetained(cl, T + '/meta');
+    if (prev) { try { if (Date.now() - JSON.parse(prev).ts < 6 * 3600e3) { cl.end(true); throw new Error('busy'); } } catch (e) { if (e.message === 'busy') throw e; } }
+    cl.subscribe(T + '/h', { qos: 0 });
+    cl.on('message', (t, buf) => {
+      if (t !== T + '/h') return;
+      let d; try { d = JSON.parse(buf.toString()); } catch (e) { return; }
+      if (!d || !d.from || !d.m) return;
+      if (d.m.t === '_bye') { this.relayClients.delete(d.from); return this.emit('leave', d.from); }
+      this.relayClients.add(d.from); this.emit('msg', d.m, d.from);
+    });
+    cl.publish(T + '/meta', JSON.stringify({ ts: Date.now() }), { retain: true, qos: 1 });
+    this.metaTimer = this.metaTimer || setInterval(() => this.brokers.forEach(b => b.publish(T + '/meta', JSON.stringify({ ts: Date.now() }), { retain: true })), 60000);
+    this.brokers.push(cl);
+  }
+
+  /* ---------- игрок ---------- */
+  async join(code) {
+    this.isHost = false; this.T = topicOf(code);
+    let why = '';
+    try { await this.peerJoin(code); this.via = 'P2P'; return; }
+    catch (e) { why = e.message; try { this.peer && this.peer.destroy(); } catch (x) {} this.peer = null; console.warn('P2P не получилось:', e); }
+    for (const url of MQTT_BROKERS) {
+      try { if (await this.relayJoin(url)) { this.via = 'сервер'; return; } } catch (e) { console.warn('брокер', url, e); }
+    }
+    throw new Error(why === 'notfound' ? 'Игра с таким кодом не найдена' : 'Игра с таким кодом не отвечает. Проверь код и интернет на обоих телефонах');
+  }
+  peerJoin(code) {
     return new Promise((res, rej) => {
-      if (!window.Peer) return rej(new Error('Не загрузилась сетевая библиотека. Нужен интернет при входе.'));
-      this.isHost = false;
+      if (!window.Peer) return rej(new Error('нет PeerJS'));
       const p = this.peer = new Peer({ debug: 0 });
-      const to = setTimeout(() => rej(new Error('Игра с таким кодом не отвечает')), 12000);
+      const to = setTimeout(() => rej(new Error('P2P timeout')), 6000);
       p.on('open', id => {
         this.myId = id;
         const c = this.hostConn = p.connect(PEER_PREFIX + code, { reliable: true });
         c.on('open', () => { clearTimeout(to); res(); });
         c.on('data', d => this.emit('msg', d, 'host'));
-        c.on('close', () => this.emit('hostGone'));
+        c.on('close', () => { if (this.via === 'P2P') this.emit('hostGone'); });
       });
-      p.on('error', e => { clearTimeout(to); rej(e.type === 'peer-unavailable' ? new Error('Игра с таким кодом не найдена') : e); });
+      p.on('error', e => { clearTimeout(to); rej(new Error(e.type === 'peer-unavailable' ? 'notfound' : e.type || 'p2p')); });
     });
   }
-  toHost(m) { this.hostConn && this.hostConn.open && this.hostConn.send(m); }
-  broadcast(m) { for (const c of this.conns.values()) if (c.open) c.send(m); }
-  close() { try { this.peer && this.peer.destroy(); } catch (e) {} }
+  async relayJoin(url) {
+    const T = this.T; this.myId = this.myId || 'r' + Math.random().toString(36).slice(2, 10);
+    const cl = await mqttConnect(url, { will: { topic: T + '/h', payload: JSON.stringify({ from: this.myId, m: { t: '_bye' } }), qos: 0 } });
+    const meta = await readRetained(cl, T + '/meta', 1500);
+    if (!meta) { cl.end(true); return false; }
+    cl.subscribe(T + '/a', { qos: 0 });
+    cl.on('message', (t, buf) => {
+      if (t === T + '/meta' && !buf.length) return this.emit('hostGone');
+      if (t !== T + '/a') return;
+      try { this.emit('msg', JSON.parse(buf.toString()), 'host'); } catch (e) {}
+    });
+    this.relay = cl; return true;
+  }
+
+  toHost(m) {
+    if (this.via === 'P2P') { this.hostConn && this.hostConn.open && this.hostConn.send(m); }
+    else if (this.relay) this.relay.publish(this.T + '/h', JSON.stringify({ from: this.myId, m }));
+  }
+  broadcast(m) {
+    for (const c of this.conns.values()) if (c.open) c.send(m);
+    if (this.relayClients.size) { const s = JSON.stringify(m); for (const b of this.brokers) b.publish(this.T + '/a', s); }
+  }
+  close() {
+    try { this.peer && this.peer.destroy(); } catch (e) {}
+    if (this.relay) { try { this.toHost({ t: '_bye' }); this.relay.end(); } catch (e) {} }
+    for (const b of this.brokers) { try { b.publish(this.T + '/meta', '', { retain: true, qos: 1 }); b.end(); } catch (e) {} }
+    clearInterval(this.metaTimer);
+  }
 }
 class LocalNet extends Net {
   host(code) {
@@ -727,6 +816,7 @@ const App = {
     addEventListener('pointerup', () => { this.firing = false; this.bowRelease(); });
     addEventListener('pointercancel', () => { this.firing = false; this.drawingSince = 0; FX.bowDraw = 0; });
     addEventListener('resize', () => this.resizeOverlay());
+    addEventListener('pagehide', () => { try { this.net && this.net.close(); } catch (e) {} });
     if (params.get('print')) this.showPrint();
   },
 
@@ -741,7 +831,7 @@ const App = {
     try { await this.startCamera(); }
     catch (e) { return $('menuErr').textContent = 'Нет доступа к камере: ' + (e.message || e.name) + '. Страница должна открываться по https.'; }
     this.mode = mode;
-    const NetCls = params.get('local') ? LocalNet : PeerNet;
+    const NetCls = params.get('local') ? LocalNet : HybridNet;
     try {
       if (mode === 'join') {
         this.code = $('code').value.trim();
@@ -750,6 +840,7 @@ const App = {
         await this.net.join(this.code);
         this.me = this.net.myId;
         this.net.toHost({ t: 'join', name, marker, team, weapon: this.weapon });
+        await new Promise((res, rej) => { this._joinWait = res; setTimeout(() => rej(new Error('создатель игры не ответил. Попробуй ещё раз')), 9000); });
       } else {
         this.net = new NetCls();
         for (let i = 0; i < 5; i++) {
@@ -800,7 +891,7 @@ const App = {
         if (this.detectMode === 'looks' && !this.regDoneOnce && !this.regOpen) this.openReg();
         this.renderHud(); if (!$('board').classList.contains('hidden')) this.renderBoard(); break;
       case 'feed': feed(m.text); break;
-      case 'joinResult': if (m.error) { alert(m.error); location.reload(); } break;
+      case 'joinResult': if (this._joinWait) { this._joinWait(); this._joinWait = null; } if (m.error) { alert(m.error); location.reload(); } break;
       case 'hitConfirm': this.showHit(m.dmg, m.kill, m.victim); if (m.kill && m.streak >= 2) this.banner(m.streak === 2 ? 'ДВОЙНОЙ!' : m.streak === 3 ? 'ТРОЙНОЙ!' : `СЕРИЯ ×${m.streak}`); break;
       case 'shield': toast(`${m.victim} под защитой ещё пару секунд`); break;
       case 'pickupWait': toast(`${PICKUPS[m.kind].name} будет через ${m.s} с`); break;
@@ -1048,7 +1139,7 @@ const App = {
     const p = this.myPlayer(); if (!p) return;
     $('hpText').textContent = p.hp; $('hpfill').style.width = p.hp + '%'; $('hpfill').classList.toggle('low', p.hp <= 30);
     $('scorePill').textContent = `Фраги ${p.kills} · Смерти ${p.deaths}`;
-    if (this.mode !== 'solo') $('roomPill').textContent = `Код ${this.code} · ${this.players.filter(x => !x.bot).length} игр.`;
+    if (this.mode !== 'solo') $('roomPill').textContent = `Код ${this.code} · ${this.players.filter(x => !x.bot).length} игр.` + (this.net && this.net.via ? ' · ' + this.net.via : '');
   },
   renderAmmo() {
     const W = WEAPONS[this.weapon];
