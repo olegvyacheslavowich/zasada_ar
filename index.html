@@ -865,11 +865,13 @@ const App = {
         await new Promise((res, rej) => { this._joinWait = res; setTimeout(() => rej(new Error('создатель игры не ответил. Попробуй ещё раз')), 9000); });
       } else {
         this.net = new NetCls();
+        if (mode === 'host') $('menuErr').textContent = 'Создаю игру и подключаю каналы связи… (до 10 с)';
         for (let i = 0; i < 5; i++) {
           this.code = mode === 'solo' ? 'solo' + Math.random().toString(36).slice(2, 7) : String(1000 + Math.floor(Math.random() * 9000));
           try { if (mode === 'solo') { this.net = new LocalNet(); } await this.net.host(this.code); break; }
           catch (e) { if (e.message !== 'busy' || i === 4) throw e; this.net.close(); this.net = new NetCls(); }
         }
+        $('menuErr').textContent = '';
         this.hostGame = new HostGame(this.net, mode === 'solo', this.detectMode);
         this.net.on('msg', (m, from) => this.hostGame.onMsg(m, from));
         this.net.on('leave', id => this.hostGame.removePlayer(id));
