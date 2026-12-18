@@ -42,6 +42,15 @@
   #overlay, #fx, #gun3d { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
   #cross.bloom { animation:bl .2s ease-out; }
   @keyframes bl { 0%{scale:1.45} 100%{scale:1} }
+  #world { position:absolute; inset:0; transform-origin:50% 50%; }
+  .wpick { display:grid; grid-template-columns:repeat(5, 1fr); gap:6px; }
+  .wpick button { padding:8px 4px; font-size:12px; line-height:1.2; background:#26303c; border:2px solid transparent; }
+  .wpick button b { display:block; font-size:14px; }
+  .wpick button small { color:#9aa5b1; }
+  .wpick button.on { border-color:var(--acc); background:#2f2715; }
+  #stick { position:absolute; left:calc(18px + env(safe-area-inset-left)); bottom:calc(64px + env(safe-area-inset-bottom)); width:120px; height:120px; border-radius:50%; background:#0006; border:2px solid #fff3; touch-action:none; z-index:3; }
+  #stick span { position:absolute; bottom:-20px; left:0; right:0; text-align:center; font-size:11px; color:#fffa; text-shadow:0 1px 2px #000; }
+  #stickKnob { position:absolute; left:50%; top:50%; width:54px; height:54px; margin:-27px 0 0 -27px; border-radius:50%; background:#ffffff40; border:2px solid #fff8; }
   #rotate { position:absolute; inset:0; z-index:7; background:#0b0f14f2; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; text-align:center; padding:24px; }
   #rotate svg { width:90px; height:90px; animation:rot 1.6s ease-in-out infinite; }
   @keyframes rot { 0%,20%{transform:rotate(0)} 60%,100%{transform:rotate(-90deg)} }
@@ -69,7 +78,7 @@
   .stats { display:flex; align-items:center; gap:10px; flex:1; }
   #ammo { font-size:28px; font-weight:800; min-width:90px; text-align:right; }
   #ammo small { font-size:14px; color:#ccc; font-weight:600; }
-  #weapons { position:absolute; left:calc(10px + env(safe-area-inset-left)); top:50%; transform:translateY(-50%); display:flex; flex-direction:column; gap:6px; width:86px; }
+  #weaponsOld { position:absolute; left:calc(10px + env(safe-area-inset-left)); top:50%; transform:translateY(-50%); display:flex; flex-direction:column; gap:6px; width:86px; }
   #weapons button { padding:6px 4px; font-size:11px; background:#000a; border:1px solid #fff2; border-radius:10px; line-height:1.15; color:#ddd; }
   @media (orientation:portrait) { #weapons { top:auto; bottom:70px; transform:none; flex-direction:row; width:auto; right:10px; } #weapons button { flex:1; } #bottom { padding-right:12px; } }
   #weapons button b { display:block; font-size:15px; }
@@ -146,22 +155,11 @@
 
     <div class="card">
       <div><label>Твоё имя</label><input id="name" maxlength="14" placeholder="Например, Олег"></div>
-      <div class="row">
-        <div><label>Номер твоей метки</label><select id="marker"></select></div>
-        <div><label>Команда</label>
-          <select id="team"><option value="">Каждый сам за себя</option><option value="R">Красные</option><option value="B">Синие</option></select>
-        </div>
+      <div><label>Команда</label>
+        <select id="team"><option value="">Каждый сам за себя</option><option value="R">Красные</option><option value="B">Синие</option></select>
       </div>
-      <div class="tip" id="markerTip">Номер совпадает с листом, который у тебя на груди и спине. В режиме «по внешности» номер не нужен.</div>
-    </div>
-
-    <div class="card">
-      <label>Как узнавать игроков (выбирает создатель игры)</label>
-      <div class="seg" id="detectSeg">
-        <button data-v="markers" class="on">По меткам<br><small>точно</small></button>
-        <button data-v="looks">По внешности<br><small>без печати, экспериментально</small></button>
-      </div>
-      <div class="tip" id="detectTip">Каждый вешает на грудь и спину лист с меткой. Работает надёжно, до 10–15 м.</div>
+      <select id="marker" class="hidden"><option value="1">1</option></select>
+      <div class="tip">Стреляешь по силуэту человека: голова ×2, тело ×1, ноги ×0,7, руки ×0,6. Огонь по своим тоже проходит. Перед игрой каждого игрока снимают в полный рост спереди и сзади, так игра узнаёт, в кого попали.</div>
     </div>
 
     <div class="card">
@@ -175,8 +173,8 @@
     </div>
 
     <div class="card">
-      <button id="btnPrint">Распечатать метки игроков</button>
-      <div class="tip">Каждому игроку нужны 2 листа A4 со своим номером: один на грудь, другой на спину. Печатай без масштабирования, лист не сгибай.</div>
+      <button id="btnPrint">Распечатать аптечку и патроны</button>
+      <div class="tip">Два листа A4 с метками: повесь их на стены в укромных местах. Подходишь ближе 2,5 м, наводишь прицел, нажимаешь.</div>
     </div>
 
     <div class="card tip">
@@ -191,8 +189,8 @@
 
 <!-- ============ ИГРА ============ -->
 <div id="game" class="hidden">
-  <video id="video" playsinline muted autoplay></video>
-  <canvas id="overlay"></canvas>
+  <div id="world"><video id="video" playsinline muted autoplay></video>
+  <canvas id="overlay"></canvas></div>
   <canvas id="gun3d"></canvas>
   <canvas id="fx"></canvas>
   <div id="flash"></div>
@@ -228,7 +226,6 @@
       <div id="ammo">12<small>/12</small></div>
     </div>
   </div>
-  <div id="weapons"></div>
 
   <div id="rotate" class="hidden">
     <svg viewBox="0 0 64 64" fill="none" stroke="#ffb020" stroke-width="3"><rect x="20" y="6" width="24" height="52" rx="4"/><circle cx="32" cy="51" r="2" fill="#ffb020"/></svg>
@@ -241,10 +238,15 @@
       <h2>ТЕБЯ ПОДСТРЕЛИЛИ</h2>
       <p id="killedBy"></p>
       <div id="respawnIn">8</div>
-      <p class="tip">Отойди в укрытие. Пока ждёшь, можно сменить оружие.</p>
+      <p class="tip">Отойди в укрытие и выбери, с чем возродишься:</p>
+      <div class="wpick" id="deadWeapons"></div>
     </div>
   </div>
 
+  <div id="stick"><div id="stickKnob"></div><span>наклон</span></div>
+  <div class="modal hidden" id="soloPick">
+    <div class="card"><b>Выбери оружие</b><div class="wpick" id="soloWeapons"></div><button class="main" id="btnSoloGo">В бой</button></div>
+  </div>
   <div class="modal hidden" id="lobby">
     <div class="card lobbyCard">
       <div class="lobbyCols">
@@ -258,6 +260,8 @@
           <b>Лобби · <span id="lobbyCount">1</span> игр.</b>
           <div id="lobbyPlayers"></div>
           <div id="lobbyNet" class="tip"></div>
+          <div class="tip">Твоё оружие на раунд:</div>
+          <div class="wpick" id="lobbyWeapons"></div>
           <div id="lobbyHost" class="hidden">
             <div class="seg" id="goalSeg">
               <button data-v="frags" class="on">До фрагов</button>
@@ -315,8 +319,8 @@
 <!-- ============ ПЕЧАТЬ ============ -->
 <div id="print" class="hidden">
   <div class="bar"><button id="btnDoPrint">Печать</button><button id="btnPrintClose">Назад</button>
-    <span>Игроков: <select id="printCount"></select></span>
-    <label style="color:#000;font-size:15px"><input type="checkbox" id="printPickups" checked style="width:auto"> аптечка и патроны</label></div>
+    <span class="hidden">Игроков: <select id="printCount"></select></span>
+    <input type="checkbox" id="printPickups" checked class="hidden"></div>
   <div id="sheets"></div>
 </div>
 
@@ -359,6 +363,13 @@ const WEAPONS = {
   igla:  { name:'Игла',  kind:'снайперка', dmg:100, rate:1600, auto:false, mag:4,  reload:3000, range:25, tol:0.9, zoom:2.2, falloff:1,   shot:[1000, .25, .8] },
   // Лук: держи палец, чтобы натянуть (до 0.9 с), отпусти — выстрел. Урон 35–100% от силы натяжения.
   luk:   { name:'Тетива', kind:'лук',     dmg:110, rate:300,  auto:false, mag:1,  reload:650,  range:18, tol:1.1, zoom:1,   falloff:0.8, bow:true, drawMs:900 },
+};
+// Части тела: множитель урона. Голова ×2, тело ×1, нога ×0.7, рука ×0.6
+const ZONES = {
+  head:  { mult: 2,   name: 'голова', to: 'в голову' },
+  torso: { mult: 1,   name: 'тело',   to: 'в тело' },
+  leg:   { mult: 0.7, name: 'нога',   to: 'в ногу' },
+  arm:   { mult: 0.6, name: 'рука',   to: 'в руку' },
 };
 function weaponDamage(w, dist, charge) {
   const W = WEAPONS[w]; if (!W) return 0;
@@ -691,22 +702,23 @@ class HostGame {
       v = this.players[id] = this.newPlayer(id, { bot: true, name: 'Мишень ' + m.marker, marker: m.marker, weapon: '' });
     }
     if (!v || v.id === fromId || !v.alive) return;
-    if (s.team && s.team === v.team) return this.direct(fromId, { t: 'ff' });
+    // Огонь по своим не блокируем: попал в своего — сам виноват
     if (Date.now() < v.protUntil) return this.direct(fromId, { t: 'shield', victim: v.name });
-    const dmg = weaponDamage(m.weapon, +m.dist || 0, m.charge); if (dmg <= 0) return;
+    const zone = ZONES[m.zone] ? m.zone : 'torso';
+    const dmg = Math.round(weaponDamage(m.weapon, +m.dist || 0, m.charge) * ZONES[zone].mult); if (dmg <= 0) return;
     v.hp = Math.max(0, v.hp - dmg); s.protUntil = 0;                 // выстрелил — защита пропадает
-    const kill = v.hp === 0;
-    if (kill) { v.alive = false; v.deaths++; v.streak = 0; v.respawnAt = Date.now() + (v.bot ? 3000 : RESPAWN_MS); s.kills++; s.streak++; }
-    this.direct(fromId, { t: 'hitConfirm', dmg, kill, victim: v.name, streak: kill ? s.streak : 0 });
-    this.direct(v.id, { t: 'hurt', dmg, by: s.name });
+    const kill = v.hp === 0, tk = !!(s.team && s.team === v.team);
+    if (kill) { v.alive = false; v.deaths++; v.streak = 0; v.respawnAt = Date.now() + (v.bot ? 3000 : RESPAWN_MS); if (!tk) { s.kills++; s.streak++; } }
+    this.direct(fromId, { t: 'hitConfirm', dmg, kill, victim: v.name, streak: kill && !tk ? s.streak : 0, zone, tk });
+    this.direct(v.id, { t: 'hurt', dmg, by: s.name, zone });
     if (kill) {
-      this.event(`${s.name} ⟶ ${v.name} (${WEAPONS[m.weapon].name})` + (s.streak >= 3 ? ` · серия ×${s.streak}` : ''));
+      this.event(`${s.name} ⟶ ${v.name} (${WEAPONS[m.weapon].name}${zone === 'head' ? ', в голову' : ''})` + (tk ? ' · огонь по своим' : s.streak >= 3 ? ` · серия ×${s.streak}` : ''));
       this.direct(v.id, { t: 'died', by: s.name, weapon: WEAPONS[m.weapon].name, respawnAt: RESPAWN_MS });
     }
     this.sync();
     if (kill && this.rules.goal === 'frags' && !this.solo) {
       const ps = Object.values(this.players);
-      const score = this.teamMode() && s.team ? ps.filter(p => p.team === s.team).reduce((a, p) => a + p.kills, 0) : s.kills;
+      const score = tk ? 0 : this.teamMode() && s.team ? ps.filter(p => p.team === s.team).reduce((a, p) => a + p.kills, 0) : s.kills;
       if (score >= this.rules.frags) this.finish('frags');
     }
   }
@@ -792,7 +804,7 @@ const Vision = {
 const App = {
   net: null, hostGame: null, me: null, players: [], weapon: 'osa', ammo: {}, reloadingUntil: 0, lastShot: 0,
   firing: false, alive: true, mode: '', code: '', stream: null, phase: 'lobby', rules: null, endsAt: 0, startsAt: 0,
-  detectMode: 'markers', profiles: {}, regOpen: false, regDoneOnce: false, regProfile: null, shotBusy: false,
+  detectMode: 'looks', lean: 0, profiles: {}, regOpen: false, regDoneOnce: false, regProfile: null, shotBusy: false,
 
   init() {
     const sel = $('marker'), pc = $('printCount');
@@ -802,15 +814,6 @@ const App = {
     sel.value = localStorage.zasadaMarker || 1;
     $('team').value = localStorage.zasadaTeam || '';
     if (params.get('code')) $('code').value = params.get('code');
-    const setDetect = v => {
-      this.detectMode = v; localStorage.zasadaDetect = v;
-      document.querySelectorAll('#detectSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
-      $('detectTip').textContent = v === 'looks'
-        ? 'Перед игрой каждого снимают в полный рост спереди и сзади. Игра узнаёт людей по цветам одежды, а вблизи ещё и по лицу. Нужна разная одежда; работает на 1–6 м. Снимки остаются на телефоне.'
-        : 'Каждый вешает на грудь и спину лист с меткой. Работает надёжно, до 10–15 м.';
-    };
-    document.querySelectorAll('#detectSeg button').forEach(b => b.onclick = () => setDetect(b.dataset.v));
-    setDetect(localStorage.zasadaDetect === 'looks' ? 'looks' : 'markers');
     $('regShot').onclick = () => this.regShot();
     document.querySelectorAll('#goalSeg button').forEach(b => b.onclick = () => {
       const goal = b.dataset.v; this.hostGame.setRules({ goal });
@@ -833,18 +836,20 @@ const App = {
     $('btnNewRound').onclick = () => { this.hostGame && this.hostGame.finish('manual'); $('board').classList.add('hidden'); };
     $('reloadBtn').onclick = e => { e.stopPropagation(); this.reload(); };
     for (const k of Object.keys(WEAPONS)) this.ammo[k] = WEAPONS[k].mag;
-    const wb = $('weapons');
-    for (const [k, w] of Object.entries(WEAPONS)) {
+    // Выбор оружия: только в лобби, перед возрождением и перед тренировкой
+    for (const id of ['lobbyWeapons', 'deadWeapons', 'soloWeapons']) for (const [k, w] of Object.entries(WEAPONS)) {
       const b = document.createElement('button'); b.dataset.w = k;
-      b.innerHTML = `<b>${esc(w.name)}</b>${esc(w.kind)}`;
+      b.innerHTML = `<b>${esc(w.name)}</b><small>${esc(w.kind)}</small>`;
       b.onpointerdown = e => e.stopPropagation();
       b.onclick = e => { e.stopPropagation(); this.setWeapon(k); };
-      wb.appendChild(b);
+      $(id).appendChild(b);
     }
+    $('btnSoloGo').onclick = () => { $('soloPick').classList.add('hidden'); toast('Наведи прицел на человека и жми', 2500); };
+    this.initStick();
     // Стрельба: касание в любом месте экрана (кроме кнопок)
     const g = $('game');
     g.addEventListener('pointerdown', e => {
-      if (e.target.closest('button,.modal,#rotate')) return; e.preventDefault(); Sfx.init();
+      if (e.target.closest('button,.modal,#rotate,#stick')) return; e.preventDefault(); Sfx.init();
       if (this.tryPickup()) return;
       if (WEAPONS[this.weapon].bow) return this.bowStart();
       this.firing = true; this.tryShoot();
@@ -891,7 +896,7 @@ const App = {
           catch (e) { if (e.message !== 'busy' || i === 4) throw e; this.net.close(); this.net = new NetCls(); }
         }
         $('menuErr').textContent = '';
-        this.hostGame = new HostGame(this.net, mode === 'solo', this.detectMode);
+        this.hostGame = new HostGame(this.net, mode === 'solo', 'looks');
         this.net.on('msg', (m, from) => this.hostGame.onMsg(m, from));
         this.net.on('leave', id => this.hostGame.removePlayer(id));
         this.net.on('status', () => { if (this.phase === 'lobby') this.renderLobby(); });
@@ -907,7 +912,6 @@ const App = {
     $('menu').classList.add('hidden'); $('game').classList.remove('hidden');
     this.setWeapon(this.weapon, true);
     try { screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {}); } catch (e) {}
-    if (mode === 'solo' && this.detectMode === 'markers') toast('Наведи прицел на распечатанную метку и жми', 3000);
     this.loop();
   },
 
@@ -931,20 +935,18 @@ const App = {
       case 'profiles': this.profiles = m.profiles || {}; break;
       case 'state':
         this.players = m.players; this.applyPhase(m);
-        if (m.mode && m.mode !== this.detectMode) this.detectMode = m.mode;
-        if (this.detectMode === 'looks' && !this.regDoneOnce && !this.regOpen) this.openReg();
+        if (!this.regDoneOnce && !this.regOpen) this.openReg();
         this.renderHud(); if (!$('board').classList.contains('hidden')) this.renderBoard(); break;
       case 'feed': feed(m.text); break;
       case 'joinResult': if (this._joinWait) { this._joinWait(); this._joinWait = null; } if (m.error) { alert(m.error); location.reload(); } break;
-      case 'hitConfirm': this.showHit(m.dmg, m.kill, m.victim); if (m.kill && m.streak >= 2) this.banner(m.streak === 2 ? 'ДВОЙНОЙ!' : m.streak === 3 ? 'ТРОЙНОЙ!' : `СЕРИЯ ×${m.streak}`); break;
+      case 'hitConfirm': this.showHit(m.dmg, m.kill, m.victim, m.zone, m.tk); if (m.kill && m.streak >= 2) this.banner(m.streak === 2 ? 'ДВОЙНОЙ!' : m.streak === 3 ? 'ТРОЙНОЙ!' : `СЕРИЯ ×${m.streak}`); break;
       case 'shield': toast(`${m.victim} под защитой ещё пару секунд`); break;
       case 'pickupWait': toast(`${PICKUPS[m.kind].name} будет через ${m.s} с`); break;
       case 'pickupFull': toast('Здоровье и так полное'); break;
       case 'picked':
         if (m.kind === 'ammo') { for (const k of Object.keys(WEAPONS)) this.ammo[k] = WEAPONS[k].mag; this.reloadingUntil = 0; this.renderAmmo(); }
         Sfx.pickup(); this.banner(m.kind === 'med' ? '+50 HP' : 'ПАТРОНЫ'); if (navigator.vibrate) navigator.vibrate([30, 40, 30]); break;
-      case 'ff': toast('Это свой!'); break;
-      case 'hurt': this.hurt(m.dmg, m.by); break;
+      case 'hurt': this.hurt(m.dmg, m.by, m.zone); break;
       case 'died': this.died(m.by, m.weapon, m.respawnAt); break;
       case 'respawn': this.respawn(m.prot); break;
     }
@@ -952,7 +954,7 @@ const App = {
 
   setWeapon(k, silent) {
     this.weapon = k;
-    document.querySelectorAll('#weapons button').forEach(b => b.classList.toggle('on', b.dataset.w === k));
+    document.querySelectorAll('.wpick button').forEach(b => b.classList.toggle('on', b.dataset.w === k));
     this.zoom = WEAPONS[k].zoom; FX.setWeapon(k); this.drawingSince = 0;
     $('cross').style.opacity = k === 'igla' ? 0 : 1;
     $('cross').style.transform = `scale(${WEAPONS[k].tol / 1.4})`;
@@ -1009,12 +1011,15 @@ const App = {
   looksCandidates() { return this.players.filter(p => p.id !== this.me).map(p => ({ ...p, profile: this.profiles[p.id] })).filter(p => p.profile); },
   shootLooks(W, charge) {
     if (!Looks.ready) { toast('Распознавание ещё загружается'); return false; }
-    Looks.detect($('video'), W.zoom);
-    const t = Looks.target(); if (!t) return false;
+    // Свежий кадр распознавания берём повторно: на слабых телефонах детектор на каждый выстрел тормозит
+    if (performance.now() - Looks.lastAt > 160) Looks.detect($('video'), W.zoom);
+    const t = Looks.target(this.hitTol(W)); if (!t) return false;
     if (t.dist > W.range) { toast(`Далеко для «${W.name}» (≈${t.dist.toFixed(1)} м)`); return false; }
     this.identifyAndShoot(t, this.weapon, charge);
     return true;
   },
+  // Насколько прощаем промах мимо силуэта: дробовик шире, снайперка точнее
+  hitTol(W) { return Math.max(0.8, W.tol / 1.4); },
   async identifyAndShoot(t, weapon, charge) {
     const video = $('video');
     let face = null;
@@ -1026,9 +1031,7 @@ const App = {
     const ranked = Looks.rank(t, this.looksCandidates(), face), best = Looks.decide(ranked);
     this.lastRank = ranked.map(r => r.p.name + ':' + r.s.toFixed(2)).join(' ');
     if (!best) return toast(ranked.length ? 'Не узнал, кто это. Подойди ближе' : 'Ни у кого нет профиля внешности');
-    const me = this.myPlayer();
-    if (me && me.team && best.p.team === me.team) return toast('Это свой!');
-    this.send({ t: 'shot', targetId: best.p.id, weapon, dist: +t.dist.toFixed(2), charge });
+    this.send({ t: 'shot', targetId: best.p.id, zone: t.zone, weapon, dist: +t.dist.toFixed(2), charge });
   },
 
   /* ---------- Профиль внешности ---------- */
@@ -1074,7 +1077,8 @@ const App = {
     this.regOpen = false; this.regDoneOnce = true;
     $('reg').classList.add('hidden');
     $('lobby').classList.toggle('hidden', this.mode === 'solo' || this.phase !== 'lobby');
-    toast(this.mode === 'solo' ? 'Наведи прицел на человека и жми' : 'Профиль сохранён. В бой!', 2500);
+    if (this.mode === 'solo') $('soloPick').classList.remove('hidden');
+    else toast('Профиль сохранён. Выбери оружие в лобби', 2500);
   },
   regLoop() {
     if (!this.regOpen) return;
@@ -1086,19 +1090,21 @@ const App = {
     for (const p of Looks.people) { x.lineWidth = 3; x.strokeStyle = p.torso ? '#3ddc84' : '#ffb020'; x.strokeRect(p.box.x0, p.box.y0, p.box.x1 - p.box.x0, p.box.y1 - p.box.y0); }
     setTimeout(() => requestAnimationFrame(() => this.regLoop()), 150);
   },
-  showHit(dmg, kill, victim) {
-    Sfx.hit(); if (kill) { Sfx.kill(); toast('Фраг: ' + victim, 1500); }
+  showHit(dmg, kill, victim, zone, tk) {
+    Sfx.hit(); if (kill) { Sfx.kill(); toast((tk ? 'Ты убил своего: ' : 'Фраг: ') + victim, 1500); }
+    else if (tk) toast('Это свой! ' + victim, 1200);
+    if (zone === 'head') this.banner('В ГОЛОВУ!');
     const h = $('hitmark'); h.classList.remove('show'); void h.offsetWidth; h.classList.add('show');
     h.style.stroke = kill ? '#ff4d4d' : '#fff';
     const d = $('dmgpop'); d.textContent = '-' + dmg; d.classList.remove('show'); void d.offsetWidth; d.classList.add('show');
   },
-  hurt(dmg, by) {
-    Sfx.hurt(); if (navigator.vibrate) navigator.vibrate([80, 40, 80]);
+  hurt(dmg, by, zone) {
+    Sfx.hurt(); if (zone && ZONES[zone]) toast(`${by}: ${ZONES[zone].to} −${dmg}`, 1200); if (navigator.vibrate) navigator.vibrate([80, 40, 80]);
     const v = $('vignette'); v.classList.add('on'); setTimeout(() => v.classList.remove('on'), 120);
   },
   died(by, weapon, ms) {
     this.alive = false; this.firing = false;
-    $('killedBy').textContent = `${by} · ${weapon}`;
+    $('killedBy').textContent = `${by} · ${weapon}`; this.setWeapon(this.weapon, true);
     $('dead').classList.remove('hidden');
     const end = Date.now() + ms;
     clearInterval(this._ri);
@@ -1153,6 +1159,7 @@ const App = {
     $('lobbyCount').textContent = this.players.filter(p => !p.bot).length;
     $('lobbyPlayers').innerHTML = this.players.filter(p => !p.bot).map(p =>
       `<span class="${p.team === 'R' ? 'tR' : p.team === 'B' ? 'tB' : ''}">${esc(p.name)}${this.detectMode === 'markers' ? ' №' + p.marker : p.hasProfile ? ' ✓' : ' · снимается…'}${p.id === this.me ? ' (ты)' : ''}</span>`).join('');
+    document.querySelectorAll('.wpick button').forEach(b => b.classList.toggle('on', b.dataset.w === this.weapon));
     $('lobbyHost').classList.toggle('hidden', !host); $('lobbyWait').classList.toggle('hidden', host);
     if (host) {
       document.querySelectorAll('#goalSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === r.goal));
@@ -1236,17 +1243,52 @@ const App = {
   drawLooksOverlay() {
     const c = $('overlay'), x = c.getContext('2d'), d = DPR();
     x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, innerWidth, innerHeight);
-    const me = this.myPlayer();
+    const me = this.myPlayer(), aim = this.aim;
+    x.lineCap = 'round'; x.lineJoin = 'round';
     for (const pr of Looks.people) {
       const b = pr.best, p = b && this.players.find(q => q.id === b.p.id);
       const friend = p && me && p.team && p.team === me.team;
       const col = !p ? '#8a96a5' : friend ? '#3ddc84' : p.team === 'B' ? '#4da3ff' : '#ff4d4d';
-      x.lineWidth = 3; x.strokeStyle = col; x.setLineDash(p ? [] : [8, 6]);
-      x.strokeRect(pr.box.x0, pr.box.y0, pr.box.x1 - pr.box.x0, pr.box.y1 - pr.box.y0); x.setLineDash([]);
-      const label = p ? `${p.name}${p.alive ? '' : ' ✖'} · ${pr.dist.toFixed(1)} м` : `? · ${pr.dist.toFixed(1)} м`;
-      x.font = '600 15px system-ui'; x.textAlign = 'center'; x.fillStyle = col; x.lineWidth = 3; x.strokeStyle = '#000';
-      x.strokeText(label, pr.cx, pr.box.y0 - 14); x.fillText(label, pr.cx, pr.box.y0 - 14);
-      if (p) { const w = 70; x.fillStyle = '#0009'; x.fillRect(pr.cx - w / 2, pr.box.y0 - 8, w, 6); x.fillStyle = col; x.fillRect(pr.cx - w / 2, pr.box.y0 - 8, w * p.hp / MAX_HP, 6); }
+      const P = pr.parts || { segs: [] }, hot = aim && aim.cx === pr.cx && aim.cy === pr.cy ? aim.zone : null;
+      const fill = z => z === hot ? '#ffb02066' : col + '22';
+      // силуэт: конечности, тело, голова; часть под прицелом подсвечивается
+      for (const sg of P.segs) {
+        x.strokeStyle = sg.zone === hot ? '#ffb020aa' : col + '55'; x.lineWidth = sg.r * 2;
+        x.beginPath(); x.moveTo(sg.a.x, sg.a.y); x.lineTo(sg.b.x, sg.b.y); x.stroke();
+      }
+      if (P.torso) {
+        x.fillStyle = fill('torso'); x.strokeStyle = col; x.lineWidth = 2; x.beginPath();
+        P.torso.forEach((q, i) => i ? x.lineTo(q.x, q.y) : x.moveTo(q.x, q.y)); x.closePath(); x.fill(); x.stroke();
+      }
+      if (P.head) { x.fillStyle = fill('head'); x.strokeStyle = col; x.lineWidth = 2; x.beginPath(); x.arc(P.head.x, P.head.y, P.head.r, 0, 7); x.fill(); x.stroke(); }
+      const top = P.head ? P.head.y - P.head.r - 8 : pr.box.y0;
+      const label = (p ? `${p.name}${p.alive ? '' : ' ✖'}` : '?') + ` · ${pr.dist.toFixed(1)} м` + (hot ? ' · ' + ZONES[hot].name + ' ×' + ZONES[hot].mult : '');
+      x.font = '600 15px system-ui'; x.textAlign = 'center'; x.fillStyle = hot ? '#ffb020' : col; x.lineWidth = 3; x.strokeStyle = '#000';
+      x.strokeText(label, pr.cx, top - 14); x.fillText(label, pr.cx, top - 14);
+      if (p) { const w = 70; x.fillStyle = '#0009'; x.fillRect(pr.cx - w / 2, top - 8, w, 6); x.fillStyle = col; x.fillRect(pr.cx - w / 2, top - 8, w * p.hp / MAX_HP, 6); }
+    }
+    if (performance.now() - Vision.lastAt < 1500) for (const m of Vision.markers) { const pk = PICKUP_BY_ID[m.id]; if (pk) this.drawPickup(x, m, pk); }
+  },
+
+  /* ---------- Стик наклона (слева): мир поворачивается, будто выглядываешь из-за угла ---------- */
+  initStick() {
+    const st = $('stick'), kn = $('stickKnob'); let pid = null, target = 0;
+    const set = e => { const r = st.getBoundingClientRect(); target = Math.max(-1, Math.min(1, (e.clientX - r.left - r.width / 2) / (r.width / 2))); kn.style.transform = `translateX(${(target * r.width / 2 * 0.7).toFixed(0)}px)`; };
+    st.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); pid = e.pointerId; st.setPointerCapture(pid); set(e); });
+    st.addEventListener('pointermove', e => { if (e.pointerId === pid) set(e); });
+    const end = e => { if (e.pointerId !== pid) return; pid = null; target = 0; kn.style.transform = ''; };
+    st.addEventListener('pointerup', end); st.addEventListener('pointercancel', end);
+    this.leanTarget = () => target;
+  },
+  applyLean(dt) {
+    const t = this.leanTarget ? this.leanTarget() : 0;
+    this.lean += (t - this.lean) * Math.min(1, dt * 12);
+    if (Math.abs(this.lean) < 0.002) this.lean = 0;
+    const l = this.lean, wt = l ? `rotate(${(-l * 8).toFixed(2)}deg) scale(${(1 + Math.abs(l) * 0.3).toFixed(3)})` : '';
+    if (wt !== this._wt) {
+      this._wt = wt; $('world').style.transform = wt;
+      const gt = l ? `translateX(${(l * 28).toFixed(0)}px) rotate(${(l * 6).toFixed(2)}deg)` : '';
+      $('gun3d').style.transform = gt; $('fx').style.transform = gt;
     }
   },
 
@@ -1259,7 +1301,7 @@ const App = {
       const Wc = WEAPONS[this.weapon];
       if (this.drawingSince) FX.bowDraw = Math.min(1, (now - this.drawingSince) / Wc.drawMs);
       const rp = this.reloadingUntil ? 1 - Math.max(0, this.reloadingUntil - now) / Wc.reload : 0;
-      FX.frame(dt, Wc.bow ? 0 : rp);
+      FX.frame(dt, Wc.bow ? 0 : rp); this.applyLean(dt);
       if (Wc.bow && !this.reloadingUntil && this.ammo[this.weapon] > 0) FX.arrowReady = true;
       if (Wc.bow && this.reloadingUntil) FX.arrowReady = false;
       const sh = FX.shakeXY || [0, 0];
@@ -1275,11 +1317,13 @@ const App = {
       if (this.detectMode === 'looks') {
         if (!Looks.ready || now - (this._lt || 0) < 120) return; this._lt = now;   // ~8 кадров/с
         Looks.detect($('video'), W.zoom);
+        // метки аптечек и патронов ищем реже: они нужны только рядом со стеной
+        if (now - (this._pk || 0) > 600) { this._pk = now; Vision.detect($('video'), W.zoom); }
         const cands = this.looksCandidates();
         for (const p of Looks.people) { const r = Looks.rank(p, cands, null); p.best = Looks.decide(r); }
-        const t = Looks.target();
-        const tp = t && Looks.people.find(p => p.cx === t.cx && p.cy === t.cy);
-        $('cross').classList.toggle('lock', !!(tp && tp.best));
+        const t = Looks.target(this.hitTol(W));
+        this.aim = t ? { cx: t.cx, cy: t.cy, zone: t.zone } : null;
+        $('cross').classList.toggle('lock', !!t);
         this.drawLooksOverlay();
         return;
       }
@@ -1295,7 +1339,7 @@ const App = {
   showPrint() { $('print').classList.remove('hidden'); this.renderSheets(); },
   renderSheets() {
     const dict = new AR.Dictionary('ARUCO_MIP_36h12'), n = +$('printCount').value; let h = '';
-    for (let i = 1; i <= n; i++) for (const side of ['грудь', 'спина'])
+    for (let i = 1; i <= 0; i++) for (const side of ['грудь', 'спина'])
       h += `<div class="sheet"><div class="mk">${dict.generateSVG(i)}</div><div class="num">${i}</div><div class="cap">Засада AR · игрок №${i} · ${side}<br>Не сгибай метку и не закрывай её руками</div></div>`;
     if ($('printPickups').checked) for (const [k, P] of Object.entries(PICKUPS))
       h += `<div class="sheet"><div class="mk">${dict.generateSVG(P.id)}</div><div class="num" style="color:${k === 'med' ? '#1a9e55' : '#c98a00'}">${k === 'med' ? '✚ ' : '▮▮ '}${P.name}</div><div class="cap">Засада AR · повесь на стену в укромном месте.<br>Подойди ближе 2,5 м, наведи прицел и нажми. Перезарядка ${P.cd / 1000} с.</div></div>`;

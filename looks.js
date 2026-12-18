@@ -22,6 +22,9 @@ function colorBin(r, g, b) {
   return 4 + Math.min(11, Math.floor(h * 2)) * 2 + (v < 0.55 ? 0 : 1);
 }
 function bc(p, q) { let s = 0; for (let i = 0; i < LOOKS_BINS; i++) s += Math.sqrt(p[i] * q[i]); return s; } // 1 = одинаково
+function inPoly(x, y, pts) { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const a = pts[i], b = pts[j]; if ((a.y > y) !== (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) c = !c; } return c; }
+function segDist(x, y, a, b) { const dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy; let t = l ? ((x - a.x) * dx + (y - a.y) * dy) / l : 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(x - a.x - t * dx, y - a.y - t * dy); }
+function polyDist(x, y, pts) { let d = 1e9; for (let i = 0; i < pts.length; i++) d = Math.min(d, segDist(x, y, pts[i], pts[(i + 1) % pts.length])); return d; }
 const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
 const round3 = a => a && Array.from(a, v => Math.round(v * 1000) / 1000);
 
@@ -105,17 +108,40 @@ const Looks = {
     const f = (Math.max(r.vw, r.vh) / 2) / Math.tan(CAM_FOV_LONG_DEG * Math.PI / 360);
     const dist = torsoPx > 10 ? TORSO_HEIGHT_M * f / (torsoPx / r.scale) : shoulderPx > 10 ? SHOULDER_W_M * f / (shoulderPx / r.scale) : 5;
     const head = nose.v > 0.5 && shoulderPx > 0 ? { x: nose.x, y: nose.y, size: Math.max(shoulderPx, torsoPx * 0.8) } : null;
-    return { box, cx: (box.x0 + box.x1) / 2, cy: (box.y0 + box.y1) / 2, torso, legs, dist, head };
+    // Зоны попадания: голова, корпус, руки, ноги (в координатах экрана)
+    const body = Math.max(shoulderPx, torsoPx * 0.75, 20), V = q => q.v > 0.4;
+    const headPts = [0, 2, 5, 7, 8].map(P).filter(V);
+    const parts = { segs: [] };
+    if (headPts.length) {
+      const hx = headPts.reduce((a, q) => a + q.x, 0) / headPts.length, hy = headPts.reduce((a, q) => a + q.y, 0) / headPts.length;
+      const ears = V(P(7)) && V(P(8)) ? Math.hypot(P(7).x - P(8).x, P(7).y - P(8).y) : 0;
+      parts.head = { x: hx, y: hy - body * 0.04, r: Math.max(ears * 0.7, body * 0.26) };
+    }
+    if (V(ls) && V(rs) && lh.v > 0.3 && rh.v > 0.3) parts.torso = [ls, rs, rh, lh];
+    else if (V(ls) && V(rs)) parts.torso = [ls, rs, { x: rs.x, y: rs.y + body * 1.2 }, { x: ls.x, y: ls.y + body * 1.2 }];
+    const seg = (a, b, w, zone) => { const A = P(a), B = P(b); if (V(A) && V(B)) parts.segs.push({ a: A, b: B, r: body * w, zone }); };
+    seg(11, 13, 0.16, 'arm'); seg(13, 15, 0.13, 'arm'); seg(12, 14, 0.16, 'arm'); seg(14, 16, 0.13, 'arm');
+    seg(23, 25, 0.22, 'leg'); seg(25, 27, 0.17, 'leg'); seg(24, 26, 0.22, 'leg'); seg(26, 28, 0.17, 'leg');
+    return { box, cx: (box.x0 + box.x1) / 2, cy: (box.y0 + box.y1) / 2, torso, legs, dist, head, parts, body };
   },
 
-  // Человек под прицелом: рамка содержит центр экрана; если несколько — ближайший к центру
-  target() {
+  // В какую часть тела смотрит прицел (X,Y). tol > 1 — зоны шире (дробовик), < 1 — уже (снайперка)
+  zoneAt(p, X, Y, tol = 1) {
+    const P = p.parts; if (!P) return null;
+    if (P.head && Math.hypot(X - P.head.x, Y - P.head.y) <= P.head.r * tol) return 'head';
+    if (P.torso && (inPoly(X, Y, P.torso) || polyDist(X, Y, P.torso) <= p.body * 0.08 * tol)) return 'torso';
+    let best = null, bd = 1e9;
+    for (const s of P.segs) { const d = segDist(X, Y, s.a, s.b); if (d <= s.r * tol && d < bd) { bd = d; best = s.zone; } }
+    return best;
+  },
+  // Человек под прицелом и часть тела. Если попали в нескольких — ближний (крупнее)
+  target(tol = 1) {
     if (performance.now() - this.lastAt > 400) return null;
     const X = innerWidth / 2, Y = innerHeight / 2; let best = null;
     for (const p of this.people) {
-      if (X < p.box.x0 || X > p.box.x1 || Y < p.box.y0 || Y > p.box.y1) continue;
-      const d = Math.hypot((X - p.cx) / (p.box.x1 - p.box.x0), (Y - p.cy) / (p.box.y1 - p.box.y0));
-      if (!best || d < best.d) best = { ...p, d };
+      if (X < p.box.x0 - 40 || X > p.box.x1 + 40 || Y < p.box.y0 - 40 || Y > p.box.y1 + 40) continue;
+      const zone = this.zoneAt(p, X, Y, tol);
+      if (zone && (!best || p.body > best.body)) best = { ...p, zone };
     }
     return best;
   },
