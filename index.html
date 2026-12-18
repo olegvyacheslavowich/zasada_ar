@@ -483,8 +483,8 @@ class HybridNet extends Net {
   }
   async relayHost(url) {
     const T = this.T;
-    const cl = await mqttConnect(url, { will: { topic: T + '/meta', payload: '', retain: true, qos: 1 } });
-    const prev = await readRetained(cl, T + '/meta');
+    const cl = await mqttConnect(url, { will: { topic: T + '/meta', payload: '', retain: true, qos: 1 } }, 10000);
+    const prev = await readRetained(cl, T + '/meta', 2500);
     if (prev) { try { if (Date.now() - JSON.parse(prev).ts < 6 * 3600e3) { cl.end(true); throw new Error('busy'); } } catch (e) { if (e.message === 'busy') throw e; } }
     cl.subscribe(T + '/h', { qos: 0 });
     cl.on('message', (t, buf) => {
@@ -500,43 +500,51 @@ class HybridNet extends Net {
   }
 
   /* ---------- игрок ---------- */
-  async join(code) {
+  // Пробуем все каналы одновременно, побеждает первый сработавший
+  join(code) {
     this.isHost = false; this.T = topicOf(code);
-    let why = '';
-    try { await this.peerJoin(code); this.via = 'P2P'; return; }
-    catch (e) { why = e.message; try { this.peer && this.peer.destroy(); } catch (x) {} this.peer = null; console.warn('P2P не получилось:', e); }
-    for (const url of MQTT_BROKERS) {
-      try { if (await this.relayJoin(url)) { this.via = 'сервер'; return; } } catch (e) { console.warn('брокер', url, e); }
-    }
-    throw new Error(why === 'notfound' ? 'Игра с таким кодом не найдена' : 'Игра с таким кодом не отвечает. Проверь код и интернет на обоих телефонах');
+    this.myId = 'r' + Math.random().toString(36).slice(2, 10);
+    return new Promise((res, rej) => {
+      let done = false, pending = 1 + MQTT_BROKERS.length, notFound = false;
+      const fail = e => { console.warn('канал не сработал:', e && e.message); if (e && e.message === 'notfound') notFound = true; if (--pending === 0 && !done) rej(new Error(notFound ? 'Игра с таким кодом не найдена' : 'Игра с таким кодом не отвечает. Проверь код и интернет на обоих телефонах')); };
+      const win = (via, cl) => {
+        if (done) { if (cl) cl.end(true); return; }
+        done = true; this.via = via;
+        if (via === 'P2P') this.myId = this.peer.id;                    // хост знает нас по id PeerJS
+        else { this.relay = cl; try { this.peer && this.peer.destroy(); } catch (e) {} this.peer = null; }
+        res();
+      };
+      this.peerJoin(code).then(() => win('P2P'), fail);
+      for (const url of MQTT_BROKERS) this.relayJoin(url).then(cl => cl ? win('сервер', cl) : fail(new Error('нет игры на ' + url)), fail);
+    });
   }
   peerJoin(code) {
     return new Promise((res, rej) => {
       if (!window.Peer) return rej(new Error('нет PeerJS'));
       const p = this.peer = new Peer({ debug: 0 });
-      const to = setTimeout(() => rej(new Error('P2P timeout')), 6000);
-      p.on('open', id => {
-        this.myId = id;
+      const to = setTimeout(() => rej(new Error('P2P timeout')), 8000);
+      p.on('open', () => {
         const c = this.hostConn = p.connect(PEER_PREFIX + code, { reliable: true });
         c.on('open', () => { clearTimeout(to); res(); });
-        c.on('data', d => this.emit('msg', d, 'host'));
+        c.on('data', d => { if (this.via === 'P2P') this.emit('msg', d, 'host'); });
         c.on('close', () => { if (this.via === 'P2P') this.emit('hostGone'); });
       });
       p.on('error', e => { clearTimeout(to); rej(new Error(e.type === 'peer-unavailable' ? 'notfound' : e.type || 'p2p')); });
     });
   }
   async relayJoin(url) {
-    const T = this.T; this.myId = this.myId || 'r' + Math.random().toString(36).slice(2, 10);
-    const cl = await mqttConnect(url, { will: { topic: T + '/h', payload: JSON.stringify({ from: this.myId, m: { t: '_bye' } }), qos: 0 } });
-    const meta = await readRetained(cl, T + '/meta', 1500);
-    if (!meta) { cl.end(true); return false; }
+    const T = this.T;
+    const cl = await mqttConnect(url, { will: { topic: T + '/h', payload: JSON.stringify({ from: this.myId, m: { t: '_bye' } }), qos: 0 } }, 10000);
+    const meta = await readRetained(cl, T + '/meta', 5000);
+    if (!meta || this.via) { cl.end(true); return null; }
     cl.subscribe(T + '/a', { qos: 0 });
     cl.on('message', (t, buf) => {
+      if (this.relay !== cl) return;
       if (t === T + '/meta' && !buf.length) return this.emit('hostGone');
       if (t !== T + '/a') return;
       try { this.emit('msg', JSON.parse(buf.toString()), 'host'); } catch (e) {}
     });
-    this.relay = cl; return true;
+    return cl;
   }
 
   toHost(m) {
@@ -837,7 +845,9 @@ const App = {
         this.code = $('code').value.trim();
         this.net = new NetCls(); this.net.on('msg', m => this.onMsg(m));
         this.net.on('hostGone', () => { alert('Создатель игры отключился.'); location.reload(); });
+        $('menuErr').textContent = 'Подключаюсь к игре… (до 15 с)';
         await this.net.join(this.code);
+        $('menuErr').textContent = '';
         this.me = this.net.myId;
         this.net.toHost({ t: 'join', name, marker, team, weapon: this.weapon });
         await new Promise((res, rej) => { this._joinWait = res; setTimeout(() => rej(new Error('создатель игры не ответил. Попробуй ещё раз')), 9000); });
