@@ -14,8 +14,9 @@ const CFG = {   // pos — положение рукояти относител�
 const Gun3D = {
   ready: false, guns: {}, current: null,
   async init(canvas) {
-    const r = this.r = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
-    r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.1;
+    const low = typeof LOW_END !== 'undefined' && LOW_END;
+    const r = this.r = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: !low, powerPreference: 'high-performance' });
+    r.outputColorSpace = THREE.SRGBColorSpace; if (!low) { r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.1; }
     this.scene = new THREE.Scene();
     this.scene.environment = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture;
     const key = new THREE.DirectionalLight(0xfff2dd, 2.2); key.position.set(-1, 2, 1.5); this.scene.add(key);
@@ -43,7 +44,7 @@ const Gun3D = {
   },
   resize() {
     if (!this.r) return;
-    this.r.setPixelRatio(Math.min(2, devicePixelRatio || 1)); this.r.setSize(innerWidth, innerHeight, false);
+    this.r.setPixelRatio(typeof DPR === 'function' ? DPR() : 1); this.r.setSize(innerWidth, innerHeight, false);
     this.cam.aspect = innerWidth / innerHeight;
     this.cam.fov = innerWidth > innerHeight ? 50 : 70; this.cam.updateProjectionMatrix();
   },

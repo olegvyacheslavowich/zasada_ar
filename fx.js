@@ -86,7 +86,7 @@ const FX = {
   bowDraw: 0, arrowReady: true, parts: [], tracers: [], arrows: [], puffs: [],
 
   init(canvas) { this.c = canvas; this.x = canvas.getContext('2d'); this.resize(); },
-  resize() { this.d = devicePixelRatio || 1; this.W = innerWidth; this.H = innerHeight; this.c.width = this.W * this.d; this.c.height = this.H * this.d; },
+  resize() { this.d = typeof DPR === 'function' ? DPR() : 1; this.W = innerWidth; this.H = innerHeight; this.c.width = this.W * this.d; this.c.height = this.H * this.d; },
   setWeapon(w) { if (w !== this.weapon) { this.weapon = w; this.switchT = 0; } },
 
   // Положение оружия: справа снизу, ствол смотрит в прицел
@@ -167,8 +167,7 @@ const FX = {
     for (const tr of this.tracers) {
       tr.t += dt; const k = Math.min(1, tr.t / tr.dur), k0 = Math.max(0, k - 0.35);
       const ax = tr.sx + (tr.tx - tr.sx) * k0, ay = tr.sy + (tr.ty - tr.sy) * k0, bx = tr.sx + (tr.tx - tr.sx) * k, by = tr.sy + (tr.ty - tr.sy) * k;
-      const g = x.createLinearGradient(ax, ay, bx, by); g.addColorStop(0, tr.col + '00'); g.addColorStop(1, tr.col);
-      x.strokeStyle = g; x.lineWidth = 3 * (1 - k * 0.7); x.lineCap = 'round'; x.beginPath(); x.moveTo(ax, ay); x.lineTo(bx, by); x.stroke();
+      x.strokeStyle = tr.col; x.globalAlpha = 0.9; x.lineWidth = 3 * (1 - k * 0.7); x.lineCap = 'round'; x.beginPath(); x.moveTo(ax, ay); x.lineTo(bx, by); x.stroke(); x.globalAlpha = 1;
       if (k >= 1 && !tr.done) { tr.done = true; this.impact(tr.tx, tr.ty, tr.hit); }
     }
     this.tracers = this.tracers.filter(t => t.t < t.dur + 0.02);
@@ -196,7 +195,7 @@ const FX = {
         const w = (p.type === 'shell' ? 13 : 7) * p.u, h = (p.type === 'shell' ? 5 : 2.6) * p.u;
         x.save(); x.translate(p.x, p.y); x.rotate(p.r); x.globalAlpha = Math.min(1, p.life * 3);
         if (p.type === 'shell') { x.fillStyle = '#c0392b'; x.fillRect(-w / 2, -h / 2, w * 0.7, h); x.fillStyle = '#d4a84a'; x.fillRect(w * 0.2, -h / 2, w * 0.3, h); }
-        else { const g = x.createLinearGradient(0, -h / 2, 0, h / 2); g.addColorStop(0, '#ffe39a'); g.addColorStop(1, '#a8761c'); x.fillStyle = g; x.fillRect(-w / 2, -h / 2, w, h); }
+        else { x.fillStyle = '#d9a845'; x.fillRect(-w / 2, -h / 2, w, h); x.fillStyle = '#ffe39a'; x.fillRect(-w / 2, -h / 2, w, h * 0.35); }
         x.restore(); x.globalAlpha = 1;
       } else {
         p.vx *= 0.9; p.vy = p.vy * 0.9 + (p.type === 'dust' ? -20 : 300) * dt;
