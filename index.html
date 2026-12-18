@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#0b0f14">
 <title>Засада AR</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
   :root { --acc:#ffb020; --red:#ff4d4d; --blue:#4da3ff; --bg:#0b0f14; --card:#151b23; --txt:#e8eef5; --mut:#8a96a5; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
@@ -85,6 +91,24 @@
   th { color:var(--mut); font-weight:500; font-size:13px; }
   .tR { color:var(--red); } .tB { color:var(--blue); }
 
+  /* Лобби, отсчёт, итоги */
+  .lobbyCard { max-width:760px !important; }
+  .lobbyCols { display:flex; gap:16px; align-items:stretch; }
+  .lobbyJoin { display:flex; flex-direction:column; align-items:center; gap:6px; text-align:center; min-width:180px; }
+  #lobbyCode { font-size:40px; font-weight:900; letter-spacing:6px; color:var(--acc); line-height:1; }
+  #qr { background:#fff; padding:6px; border-radius:10px; width:150px; height:150px; }
+  #qr svg { width:100%; height:100%; display:block; }
+  .lobbyMain { flex:1; display:flex; flex-direction:column; gap:10px; }
+  #lobbyPlayers { display:flex; flex-wrap:wrap; gap:6px; }
+  #lobbyPlayers span { background:#26303c; border-radius:999px; padding:5px 10px; font-size:14px; }
+  @media (orientation:portrait) { .lobbyCols { flex-direction:column; } }
+  #countdown { position:absolute; inset:0; z-index:5; display:flex; flex-direction:column; align-items:center; justify-content:center; background:#0007; pointer-events:none; }
+  #cdNum { font-size:120px; font-weight:900; color:var(--acc); text-shadow:0 4px 20px #000; }
+  #banner { position:absolute; left:50%; top:24%; transform:translateX(-50%); font-size:34px; font-weight:900; color:var(--acc); text-shadow:0 3px 12px #000; opacity:0; pointer-events:none; white-space:nowrap; letter-spacing:2px; }
+  #banner.show { animation:bn 1.6s ease-out; }
+  @keyframes bn { 0%{opacity:0; transform:translateX(-50%) scale(1.8)} 12%{opacity:1; transform:translateX(-50%) scale(1)} 75%{opacity:1} 100%{opacity:0} }
+  #vignette.shield { box-shadow:inset 0 0 90px 24px rgba(77,163,255,.55); opacity:1; }
+
   /* Профиль внешности */
   #reg { position:fixed; inset:0; background:#000; z-index:6; }
   #regVideo, #regOverlay { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
@@ -156,6 +180,10 @@
     </div>
 
     <div class="card tip">
+      Совет: добавь страницу на главный экран («Поделиться → На экран „Домой“» на iPhone или «Установить приложение» в Chrome). Так игра откроется на весь экран без адресной строки.
+    </div>
+
+    <div class="card tip">
       Как это работает: телефоны находят друг друга по коду игры. Для этого нужен интернет только на момент входа, дальше выстрелы идут напрямую между телефонами по Wi‑Fi. Камера распознаёт метку и по номеру понимает, в кого ты попал.
     </div>
   </div>
@@ -185,6 +213,7 @@
   <div class="hud" id="top">
     <span class="pill" id="roomPill">…</span>
     <span class="pill" id="scorePill">0 / 0</span>
+    <span class="pill hidden" id="goalPill"></span>
     <span style="flex:1"></span>
     <button class="pill" id="btnBoard">Счёт</button>
     <button class="pill" id="btnExit">Выйти</button>
@@ -215,11 +244,49 @@
     </div>
   </div>
 
+  <div class="modal hidden" id="lobby">
+    <div class="card lobbyCard">
+      <div class="lobbyCols">
+        <div class="lobbyJoin">
+          <div class="tip">Код игры</div>
+          <div id="lobbyCode">0000</div>
+          <div id="qr"></div>
+          <div class="tip">Наведи камеру телефона на QR или введи код</div>
+        </div>
+        <div class="lobbyMain">
+          <b>Лобби · <span id="lobbyCount">1</span> игр.</b>
+          <div id="lobbyPlayers"></div>
+          <div id="lobbyHost" class="hidden">
+            <div class="seg" id="goalSeg">
+              <button data-v="frags" class="on">До фрагов</button>
+              <button data-v="time">На время</button>
+            </div>
+            <select id="goalVal"></select>
+            <button class="main" id="btnStart">Начать раунд</button>
+          </div>
+          <div id="lobbyWait" class="tip hidden">Ждём, когда создатель игры начнёт раунд. Пока распечатай метку и спрячься получше.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="countdown" class="hidden"><div id="cdNum">3</div><div class="tip">Разбегайтесь!</div></div>
+  <div id="banner"></div>
+
+  <div class="modal hidden" id="over">
+    <div class="card">
+      <h2 id="overTitle" style="margin:0;text-align:center;color:var(--acc)">Победа</h2>
+      <table><thead><tr><th>#</th><th>Игрок</th><th>Фраги</th><th>Смерти</th></tr></thead><tbody id="overBody"></tbody></table>
+      <button class="main hidden" id="btnAgain">Ещё раунд</button>
+      <div class="tip hidden" id="overWait" style="text-align:center">Создатель игры скоро начнёт новый раунд</div>
+    </div>
+  </div>
+
   <div class="modal hidden" id="board">
     <div class="card">
       <div class="row" style="align-items:center"><b>Счёт</b><span></span><button id="btnBoardClose" style="flex:0">Закрыть</button></div>
       <table><thead><tr><th>#</th><th>Игрок</th><th>Фраги</th><th>Смерти</th><th>HP</th></tr></thead><tbody id="boardBody"></tbody></table>
-      <button id="btnNewRound" class="hidden">Новый раунд (обнулить счёт)</button>
+      <button id="btnNewRound" class="hidden">Закончить раунд сейчас</button>
     </div>
   </div>
 </div>
@@ -246,11 +313,13 @@
 <!-- ============ ПЕЧАТЬ ============ -->
 <div id="print" class="hidden">
   <div class="bar"><button id="btnDoPrint">Печать</button><button id="btnPrintClose">Назад</button>
-    <span>Игроков: <select id="printCount"></select></span></div>
+    <span>Игроков: <select id="printCount"></select></span>
+    <label style="color:#000;font-size:15px"><input type="checkbox" id="printPickups" checked style="width:auto"> аптечка и патроны</label></div>
   <div id="sheets"></div>
 </div>
 
 <script src="vendor/cv.js"></script>
+<script src="vendor/qrcode/qrcode.js"></script>
 <script src="vendor/aruco.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
 <script src="looks.js"></script>
@@ -264,6 +333,13 @@ const CAM_FOV_LONG_DEG = 66;      // примерный угол обзора о
 const MAX_HP = 100;
 const RESPAWN_MS = 8000;
 const PEER_PREFIX = 'zasada-ar-v1-';
+const PROTECT_MS = 3000;          // неуязвимость после возрождения и старта раунда
+// Подбираемые предметы: печатные метки на стенах (id вне диапазона игроков)
+const PICKUPS = {
+  med:  { id: 20, name: 'Аптечка', gen: 'аптечку', cd: 30000, col: '#3ddc84' },
+  ammo: { id: 21, name: 'Патроны', gen: 'патроны', cd: 20000, col: '#ffb020' },
+};
+const PICKUP_BY_ID = { 20: 'med', 21: 'ammo' };
 
 // Оружие: dmg — урон, rate — мс между выстрелами, auto — стрельба удержанием,
 // mag — магазин, reload — мс, range — дальность (м), tol — размер зоны попадания вокруг метки (в сторонах метки),
@@ -306,12 +382,12 @@ function feed(text) {
 const Sfx = {
   ctx: null,
   init() { if (!this.ctx) try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); },
-  noise(freq, dur, vol) {
+  noise(freq, dur, vol, type = 'lowpass') {
     const c = this.ctx; if (!c) return;
     const len = Math.floor(c.sampleRate * dur), buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.5);
     const src = c.createBufferSource(); src.buffer = buf;
-    const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq;
+    const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq;
     const g = c.createGain(); g.gain.value = vol;
     src.connect(f).connect(g).connect(c.destination); src.start();
   },
@@ -322,12 +398,24 @@ const Sfx = {
     g.gain.setValueAtTime(vol, c.currentTime); g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + dur);
     o.connect(g).connect(c.destination); o.start(); o.stop(c.currentTime + dur);
   },
-  shot(w) { if (WEAPONS[w].bow) return this.bow(); const s = WEAPONS[w].shot; this.noise(s[0], s[1], s[2]); this.tone(160, .08, .25, 'sine', 50); },
+  // Выстрел из трёх слоёв: хлопок (высокие), «тело» (шум), удар (низкий тон) + механика затвора
+  shot(w) {
+    if (WEAPONS[w].bow) return this.bow();
+    const P = { osa: [.03, .35, 1400, .12, .5, 150, .1, .35], shkval: [.02, .3, 1800, .08, .4, 120, .06, .25],
+                grom: [.05, .45, 700, .32, .9, 90, .25, .6], igla: [.04, .5, 1000, .55, .8, 80, .3, .5] }[w];
+    this.noise(2600, P[0], P[1], 'highpass'); this.noise(P[2], P[3], P[4]); this.tone(P[5], P[6], P[7], 'sine', 35);
+    if (w === 'grom') { setTimeout(() => this.tone(300, .04, .15, 'square'), 300); setTimeout(() => this.tone(420, .05, .15, 'square'), 420); }
+    if (w === 'igla') { setTimeout(() => this.tone(520, .04, .12, 'square'), 480); setTimeout(() => this.tone(380, .05, .12, 'square'), 620); }
+  },
   bow() { this.tone(190, .18, .25, 'triangle', 70); this.noise(3000, .05, .15); },
   draw() { this.tone(70, .5, .06, 'sawtooth', 110); },
   hit() { this.tone(1800, .05, .15, 'square'); },
   kill() { this.tone(900, .08, .2); setTimeout(() => this.tone(1400, .12, .2), 90); },
   hurt() { this.tone(220, .2, .25, 'sawtooth', 90); },
+  pickup() { this.tone(660, .08, .15, 'triangle'); setTimeout(() => this.tone(990, .12, .15, 'triangle'), 80); },
+  beep(n) { this.tone(n === 1 ? 880 : 660, .12, .2, 'sine'); },
+  horn() { this.tone(220, .5, .25, 'sawtooth', 330); this.tone(110, .5, .2, 'square'); },
+  victory() { [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => this.tone(f, .22, .18, 'triangle'), i * 140)); },
   empty() { this.tone(2400, .02, .1, 'square'); },
   reload() { this.tone(500, .04, .15); setTimeout(() => this.tone(700, .04, .15), 180); },
 };
@@ -403,66 +491,128 @@ class LocalNet extends Net {
 /* ================= Логика хоста (сервер в телефоне создателя) ================= */
 class HostGame {
   constructor(net, solo, mode) {
-    this.net = net; this.solo = solo; this.mode = mode; this.players = {}; // id -> {id,name,marker,team,weapon,hp,kills,deaths,alive,respawnAt,bot}
-    setInterval(() => this.tick(), 250);
+    this.net = net; this.solo = solo; this.mode = mode; this.players = {}; // id -> {id,name,marker,team,weapon,hp,kills,deaths,alive,respawnAt,streak,protUntil,bot}
+    this.phase = solo ? 'play' : 'lobby';            // lobby -> countdown -> play -> over -> lobby
+    this.rules = { goal: 'frags', frags: 10, minutes: 5 };
+    this.startsAt = 0; this.endsAt = 0; this.result = null; this.pickupCd = {};
+    setInterval(() => this.tick(), 200);
   }
+  newPlayer(id, o) { return Object.assign({ id, name: 'Игрок', marker: 0, team: '', weapon: 'osa', hp: MAX_HP, kills: 0, deaths: 0, alive: true, respawnAt: 0, streak: 0, protUntil: 0 }, o); }
   addPlayer(id, info) {
     const marker = Math.max(1, Math.min(MAX_PLAYERS, info.marker | 0));
     const taken = this.mode === 'markers' && Object.values(this.players).find(p => p.marker === marker && p.id !== id && !p.bot);
     if (taken) return { error: `Метка №${marker} уже у игрока «${taken.name}». Выбери другой номер.` };
     for (const p of Object.values(this.players)) if (p.bot && p.marker === marker) delete this.players[p.id];
-    this.players[id] = { id, name: String(info.name || 'Игрок').slice(0, 14), marker, team: info.team === 'R' || info.team === 'B' ? info.team : '',
-      weapon: WEAPONS[info.weapon] ? info.weapon : 'osa', hp: MAX_HP, kills: 0, deaths: 0, alive: true, respawnAt: 0 };
+    this.players[id] = this.newPlayer(id, { name: String(info.name || 'Игрок').slice(0, 14), marker, team: info.team === 'R' || info.team === 'B' ? info.team : '',
+      weapon: WEAPONS[info.weapon] ? info.weapon : 'osa', protUntil: Date.now() + PROTECT_MS });
     this.event(`${this.players[id].name} в игре` + (this.mode === 'markers' ? ` (метка №${marker})` : ''));
     this.sync(); this.syncProfiles(); return { ok: true };
   }
   setProfile(id, profile) {
     const p = this.players[id]; if (!p || !profile || !Array.isArray(profile.samples)) return;
     p.profile = { samples: profile.samples.slice(0, 6), faces: (profile.faces || []).slice(0, 6) };
-    this.event(`${p.name}: профиль внешности готов`); this.syncProfiles();
+    this.event(`${p.name}: профиль внешности готов`); this.syncProfiles(); this.sync();
   }
   addBot(name, profile) { // тренировка по внешности: сохранённый человек становится мишенью
     const id = 'bot' + Object.keys(this.players).length + '_' + Date.now() % 1e5;
-    this.players[id] = { id, bot: true, name: name || 'Мишень', marker: 0, team: '', weapon: '', hp: MAX_HP, kills: 0, deaths: 0, alive: true, respawnAt: 0, profile };
+    this.players[id] = this.newPlayer(id, { bot: true, name: name || 'Мишень', weapon: '', profile });
     this.sync(); this.syncProfiles();
   }
   syncProfiles() { const profiles = {}; for (const p of Object.values(this.players)) if (p.profile) profiles[p.id] = p.profile; const m = { t: 'profiles', profiles }; App.onMsg(m); this.net.broadcast(m); }
   removePlayer(id) { const p = this.players[id]; if (!p) return; delete this.players[id]; this.event(`${p.name} вышел`); this.sync(); }
+
+  /* ---- Раунды ---- */
+  setRules(r) { if (this.phase === 'lobby' || this.phase === 'over') { Object.assign(this.rules, r); this.sync(); } }
+  startRound() {
+    if (this.phase !== 'lobby' && this.phase !== 'over') return;
+    for (const p of Object.values(this.players)) Object.assign(p, { hp: MAX_HP, kills: 0, deaths: 0, alive: true, streak: 0, respawnAt: 0 });
+    this.phase = 'countdown'; this.startsAt = Date.now() + 3600; this.result = null; this.pickupCd = {};
+    this.sync();
+  }
+  backToLobby() { this.phase = 'lobby'; this.result = null; this.sync(); }
+  teamMode() { return Object.values(this.players).some(p => p.team); }
+  finish(reason) {
+    if (this.phase !== 'play') return;
+    const ps = Object.values(this.players).filter(p => !p.bot);
+    let title;
+    if (this.teamMode()) {
+      const sum = t => ps.filter(p => p.team === t).reduce((a, p) => a + p.kills, 0), r = sum('R'), b = sum('B');
+      title = r === b ? `Ничья ${r}:${b}` : `Победа ${r > b ? 'красных' : 'синих'} ${Math.max(r, b)}:${Math.min(r, b)}`;
+    } else {
+      const top = [...ps].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths)[0];
+      title = top ? `Победил ${top.name}` : 'Раунд окончен';
+    }
+    this.phase = 'over'; this.result = { title, reason };
+    this.event('Раунд окончен: ' + title); this.sync();
+  }
+  tick() {
+    const now = Date.now(); let ch = false;
+    if (this.phase === 'countdown' && now >= this.startsAt) {
+      this.phase = 'play'; this.endsAt = this.rules.goal === 'time' ? now + this.rules.minutes * 60000 : 0;
+      for (const p of Object.values(this.players)) p.protUntil = now + PROTECT_MS;
+      this.event('Бой!'); ch = true;
+    }
+    for (const p of Object.values(this.players)) if (!p.alive && now >= p.respawnAt) {
+      Object.assign(p, { alive: true, hp: MAX_HP, protUntil: now + PROTECT_MS }); ch = true; this.direct(p.id, { t: 'respawn', prot: PROTECT_MS });
+    }
+    if (ch) this.sync();
+    if (this.phase === 'play' && this.endsAt && now >= this.endsAt) this.finish('time');
+  }
+
+  /* ---- Бой ---- */
   shot(fromId, m) {
-    const s = this.players[fromId]; if (!s || !s.alive || !WEAPONS[m.weapon]) return;
+    const s = this.players[fromId]; if (!s || !s.alive || !WEAPONS[m.weapon] || this.phase !== 'play') return;
     let v = m.targetId ? this.players[m.targetId] : Object.values(this.players).find(p => p.marker === m.marker);
     if (!v && this.solo && this.mode === 'markers') { // тренировка: любая метка — мишень
       const id = 'bot' + m.marker;
-      v = this.players[id] = { id, bot: true, name: 'Мишень ' + m.marker, marker: m.marker, team: '', weapon: '', hp: MAX_HP, kills: 0, deaths: 0, alive: true, respawnAt: 0 };
+      v = this.players[id] = this.newPlayer(id, { bot: true, name: 'Мишень ' + m.marker, marker: m.marker, weapon: '' });
     }
     if (!v || v.id === fromId || !v.alive) return;
     if (s.team && s.team === v.team) return this.direct(fromId, { t: 'ff' });
+    if (Date.now() < v.protUntil) return this.direct(fromId, { t: 'shield', victim: v.name });
     const dmg = weaponDamage(m.weapon, +m.dist || 0, m.charge); if (dmg <= 0) return;
-    v.hp = Math.max(0, v.hp - dmg);
-    this.direct(fromId, { t: 'hitConfirm', dmg, kill: v.hp === 0, victim: v.name });
+    v.hp = Math.max(0, v.hp - dmg); s.protUntil = 0;                 // выстрелил — защита пропадает
+    const kill = v.hp === 0;
+    if (kill) { v.alive = false; v.deaths++; v.streak = 0; v.respawnAt = Date.now() + (v.bot ? 3000 : RESPAWN_MS); s.kills++; s.streak++; }
+    this.direct(fromId, { t: 'hitConfirm', dmg, kill, victim: v.name, streak: kill ? s.streak : 0 });
     this.direct(v.id, { t: 'hurt', dmg, by: s.name });
-    if (v.hp === 0) {
-      v.alive = false; v.deaths++; v.respawnAt = Date.now() + (v.bot ? 3000 : RESPAWN_MS); s.kills++;
-      this.event(`${s.name} ⟶ ${v.name} (${WEAPONS[m.weapon].name})`);
+    if (kill) {
+      this.event(`${s.name} ⟶ ${v.name} (${WEAPONS[m.weapon].name})` + (s.streak >= 3 ? ` · серия ×${s.streak}` : ''));
       this.direct(v.id, { t: 'died', by: s.name, weapon: WEAPONS[m.weapon].name, respawnAt: RESPAWN_MS });
     }
     this.sync();
+    if (kill && this.rules.goal === 'frags' && !this.solo) {
+      const ps = Object.values(this.players);
+      const score = this.teamMode() && s.team ? ps.filter(p => p.team === s.team).reduce((a, p) => a + p.kills, 0) : s.kills;
+      if (score >= this.rules.frags) this.finish('frags');
+    }
+  }
+  pickup(id, kind, marker) {
+    const p = this.players[id]; if (!p || !p.alive || this.phase !== 'play' || !PICKUPS[kind]) return;
+    const now = Date.now(), cd = this.pickupCd[marker] || 0;
+    if (now < cd) return this.direct(id, { t: 'pickupWait', s: Math.ceil((cd - now) / 1000), kind });
+    if (kind === 'med' && p.hp >= MAX_HP) return this.direct(id, { t: 'pickupFull' });
+    this.pickupCd[marker] = now + PICKUPS[kind].cd;
+    if (kind === 'med') p.hp = Math.min(MAX_HP, p.hp + 50);
+    this.direct(id, { t: 'picked', kind });
+    this.event(`${p.name} взял ${PICKUPS[kind].gen}`); this.sync();
   }
   setWeapon(id, w) { const p = this.players[id]; if (p && WEAPONS[w]) { p.weapon = w; this.sync(); } }
-  newRound() { for (const p of Object.values(this.players)) Object.assign(p, { hp: MAX_HP, kills: 0, deaths: 0, alive: true }); this.event('Новый раунд!'); this.sync(); }
-  tick() {
-    let ch = false;
-    for (const p of Object.values(this.players)) if (!p.alive && Date.now() >= p.respawnAt) { p.alive = true; p.hp = MAX_HP; ch = true; this.direct(p.id, { t: 'respawn' }); }
-    if (ch) this.sync();
-  }
   direct(id, m) { m.to = id; if (id === 'host') App.onMsg(m); else if (!String(id).startsWith('bot')) this.net.broadcast(m); }
   event(text) { const m = { t: 'feed', text }; App.onMsg(m); this.net.broadcast(m); }
-  sync() { const m = { t: 'state', mode: this.mode, players: Object.values(this.players).map(({ profile, ...p }) => ({ ...p, hasProfile: !!profile })) }; App.onMsg(m); this.net.broadcast(m); }
+  sync() {
+    const now = Date.now();
+    const m = { t: 'state', mode: this.mode, phase: this.phase, rules: this.rules, result: this.result,
+      startsIn: this.phase === 'countdown' ? this.startsAt - now : 0, endsIn: this.phase === 'play' && this.endsAt ? this.endsAt - now : 0,
+      players: Object.values(this.players).map(({ profile, ...p }) => ({ ...p, hasProfile: !!profile, prot: Math.max(0, p.protUntil - now) })) };
+    App.onMsg(m); this.net.broadcast(m);
+  }
   onMsg(m, from) {
     if (m.t === 'join') { const r = this.addPlayer(from, m); this.direct(from, { t: 'joinResult', ...r }); }
     else if (m.t === 'shot') this.shot(from, m);
     else if (m.t === 'weapon') this.setWeapon(from, m.weapon);
     else if (m.t === 'profile') this.setProfile(from, m.profile);
+    else if (m.t === 'pickup') this.pickup(from, m.kind, m.marker);
   }
 }
 
@@ -490,7 +640,7 @@ const Vision = {
     const img = this.ctx.getImageData(0, 0, dw, dh);
     const found = this.detector.detect(img);
     const f = (Math.max(r.vw, r.vh) / 2) / Math.tan(CAM_FOV_LONG_DEG * Math.PI / 360); // фокус в пикселях кадра
-    this.markers = found.filter(m => m.id >= 1 && m.id <= MAX_PLAYERS).map(m => {
+    this.markers = found.filter(m => (m.id >= 1 && m.id <= MAX_PLAYERS) || PICKUP_BY_ID[m.id]).map(m => {
       const pts = m.corners.map(c => ({ x: c.x / k, y: c.y / k }));
       let side = 0; for (let i = 0; i < 4; i++) { const a = pts[i], b = pts[(i + 1) % 4]; side += Math.hypot(a.x - b.x, a.y - b.y) / 4; }
       const cx = pts.reduce((s, p) => s + p.x, 0) / 4, cy = pts.reduce((s, p) => s + p.y, 0) / 4;
@@ -500,10 +650,11 @@ const Vision = {
     this.lastAt = performance.now();
   },
   // Цель под прицелом: эллипс вокруг метки (метка на груди, корпус шире метки)
-  target(tol) {
+  target(tol, pickups = false) {
     if (performance.now() - this.lastAt > 300) return null;
     const X = innerWidth / 2, Y = innerHeight / 2; let best = null;
     for (const m of this.markers) {
+      if (!!PICKUP_BY_ID[m.id] !== pickups) continue;
       const rx = m.side * tol, ry = m.side * tol * 1.5;
       const d = ((X - m.cx) / rx) ** 2 + ((Y - m.cy) / ry) ** 2;
       if (d <= 1 && (!best || d < best.d)) best = { ...m, d };
@@ -515,7 +666,7 @@ const Vision = {
 /* ================= Клиент (каждый телефон) ================= */
 const App = {
   net: null, hostGame: null, me: null, players: [], weapon: 'osa', ammo: {}, reloadingUntil: 0, lastShot: 0,
-  firing: false, alive: true, mode: '', code: '', stream: null,
+  firing: false, alive: true, mode: '', code: '', stream: null, phase: 'lobby', rules: null, endsAt: 0, startsAt: 0,
   detectMode: 'markers', profiles: {}, regOpen: false, regDoneOnce: false, regProfile: null, shotBusy: false,
 
   init() {
@@ -536,6 +687,12 @@ const App = {
     document.querySelectorAll('#detectSeg button').forEach(b => b.onclick = () => setDetect(b.dataset.v));
     setDetect(localStorage.zasadaDetect === 'looks' ? 'looks' : 'markers');
     $('regShot').onclick = () => this.regShot();
+    document.querySelectorAll('#goalSeg button').forEach(b => b.onclick = () => {
+      const goal = b.dataset.v; this.hostGame.setRules({ goal });
+    });
+    $('goalVal').onchange = () => { const v = +$('goalVal').value; this.hostGame.setRules(this.hostGame.rules.goal === 'frags' ? { frags: v } : { minutes: v }); };
+    $('btnStart').onclick = () => { Sfx.init(); this.hostGame.startRound(); };
+    $('btnAgain').onclick = () => this.hostGame.backToLobby();
     $('regDone').onclick = () => this.regDone();
     $('regNext').onclick = () => this.regNext();
     $('btnHost').onclick = () => this.start('host');
@@ -544,11 +701,11 @@ const App = {
     $('btnPrint').onclick = () => this.showPrint();
     $('btnPrintClose').onclick = () => $('print').classList.add('hidden');
     $('btnDoPrint').onclick = () => print();
-    pc.onchange = () => this.renderSheets();
+    pc.onchange = () => this.renderSheets(); $('printPickups').onchange = () => this.renderSheets();
     $('btnExit').onclick = () => { if (confirm('Выйти из игры?')) location.href = location.pathname + (params.get('local') ? '?local=1' : ''); };
     $('btnBoard').onclick = () => { this.renderBoard(); $('board').classList.remove('hidden'); };
     $('btnBoardClose').onclick = () => $('board').classList.add('hidden');
-    $('btnNewRound').onclick = () => { this.hostGame && this.hostGame.newRound(); $('board').classList.add('hidden'); };
+    $('btnNewRound').onclick = () => { this.hostGame && this.hostGame.finish('manual'); $('board').classList.add('hidden'); };
     $('reloadBtn').onclick = e => { e.stopPropagation(); this.reload(); };
     for (const k of Object.keys(WEAPONS)) this.ammo[k] = WEAPONS[k].mag;
     const wb = $('weapons');
@@ -563,6 +720,7 @@ const App = {
     const g = $('game');
     g.addEventListener('pointerdown', e => {
       if (e.target.closest('button,.modal,#rotate')) return; e.preventDefault(); Sfx.init();
+      if (this.tryPickup()) return;
       if (WEAPONS[this.weapon].bow) return this.bowStart();
       this.firing = true; this.tryShoot();
     });
@@ -637,17 +795,23 @@ const App = {
     switch (m.t) {
       case 'profiles': this.profiles = m.profiles || {}; break;
       case 'state':
-        this.players = m.players;
+        this.players = m.players; this.applyPhase(m);
         if (m.mode && m.mode !== this.detectMode) this.detectMode = m.mode;
         if (this.detectMode === 'looks' && !this.regDoneOnce && !this.regOpen) this.openReg();
         this.renderHud(); if (!$('board').classList.contains('hidden')) this.renderBoard(); break;
       case 'feed': feed(m.text); break;
       case 'joinResult': if (m.error) { alert(m.error); location.reload(); } break;
-      case 'hitConfirm': this.showHit(m.dmg, m.kill, m.victim); break;
+      case 'hitConfirm': this.showHit(m.dmg, m.kill, m.victim); if (m.kill && m.streak >= 2) this.banner(m.streak === 2 ? 'ДВОЙНОЙ!' : m.streak === 3 ? 'ТРОЙНОЙ!' : `СЕРИЯ ×${m.streak}`); break;
+      case 'shield': toast(`${m.victim} под защитой ещё пару секунд`); break;
+      case 'pickupWait': toast(`${PICKUPS[m.kind].name} будет через ${m.s} с`); break;
+      case 'pickupFull': toast('Здоровье и так полное'); break;
+      case 'picked':
+        if (m.kind === 'ammo') { for (const k of Object.keys(WEAPONS)) this.ammo[k] = WEAPONS[k].mag; this.reloadingUntil = 0; this.renderAmmo(); }
+        Sfx.pickup(); this.banner(m.kind === 'med' ? '+50 HP' : 'ПАТРОНЫ'); if (navigator.vibrate) navigator.vibrate([30, 40, 30]); break;
       case 'ff': toast('Это свой!'); break;
       case 'hurt': this.hurt(m.dmg, m.by); break;
       case 'died': this.died(m.by, m.weapon, m.respawnAt); break;
-      case 'respawn': this.respawn(); break;
+      case 'respawn': this.respawn(m.prot); break;
     }
   },
 
@@ -669,6 +833,7 @@ const App = {
   canShoot() {
     const now = performance.now(), W = WEAPONS[this.weapon];
     if (!this.alive || this.reloadingUntil || now - this.lastShot < W.rate) return false;
+    if (this.phase !== 'play') { if (this.phase === 'lobby') toast('Раунд ещё не начался'); return false; }
     if (this.ammo[this.weapon] <= 0) { Sfx.empty(); toast('Пусто! Перезарядка'); this.reload(); return false; }
     return true;
   },
@@ -773,6 +938,7 @@ const App = {
     else this.send({ t: 'profile', profile: this.regProfile });
     this.regOpen = false; this.regDoneOnce = true;
     $('reg').classList.add('hidden');
+    $('lobby').classList.toggle('hidden', this.mode === 'solo' || this.phase !== 'lobby');
     toast(this.mode === 'solo' ? 'Наведи прицел на человека и жми' : 'Профиль сохранён. В бой!', 2500);
   },
   regLoop() {
@@ -804,10 +970,77 @@ const App = {
     this._ri = setInterval(() => { const s = Math.max(0, Math.ceil((end - Date.now()) / 1000)); $('respawnIn').textContent = s; if (!s) clearInterval(this._ri); }, 200);
     if (navigator.vibrate) navigator.vibrate(600);
   },
-  respawn() {
+  respawn(prot) {
     this.alive = true; clearInterval(this._ri); $('dead').classList.add('hidden');
     for (const k of Object.keys(WEAPONS)) this.ammo[k] = WEAPONS[k].mag;
-    this.reloadingUntil = 0; this.renderAmmo(); toast('Снова в игре!');
+    this.reloadingUntil = 0; this.renderAmmo(); toast('Снова в игре! Защита 3 с', 2000);
+    if (prot) this.shield(prot);
+  },
+  shield(ms) {
+    const v = $('vignette'); v.classList.add('shield'); clearTimeout(this._sh);
+    this._sh = setTimeout(() => v.classList.remove('shield'), ms);
+  },
+  banner(text) { const b = $('banner'); b.textContent = text; b.classList.remove('show'); void b.offsetWidth; b.classList.add('show'); },
+
+  /* ---------- Фазы раунда ---------- */
+  applyPhase(m) {
+    const prev = this.phase;
+    this.phase = m.phase || 'play'; this.rules = m.rules; this.result = m.result;
+    if (this.phase === 'countdown') this.startsAt = Date.now() + (m.startsIn || 0);
+    this.endsAt = m.endsIn ? Date.now() + m.endsIn : 0;
+    if (this.phase === 'countdown' && prev !== 'countdown') {           // новый раунд: всё обнуляем у себя
+      this.alive = true; clearInterval(this._ri); $('dead').classList.add('hidden');
+      for (const k of Object.keys(WEAPONS)) this.ammo[k] = WEAPONS[k].mag;
+      this.reloadingUntil = 0; this.renderAmmo(); this.runCountdown();
+    }
+    if (this.phase === 'play' && prev === 'countdown') { Sfx.horn(); this.banner('БОЙ!'); this.shield(PROTECT_MS); }
+    if (this.phase === 'over' && prev !== 'over') Sfx.victory();
+    const solo = this.mode === 'solo';
+    $('lobby').classList.toggle('hidden', solo || this.phase !== 'lobby' || this.regOpen);
+    $('over').classList.toggle('hidden', this.phase !== 'over');
+    if (this.phase === 'lobby') this.renderLobby();
+    if (this.phase === 'over') this.renderOver();
+  },
+  runCountdown() {
+    $('countdown').classList.remove('hidden'); clearInterval(this._cd); let last = -1;
+    const t = () => {
+      const s = Math.ceil((this.startsAt - Date.now()) / 1000);
+      if (s !== last && s > 0) { last = s; $('cdNum').textContent = s; Sfx.beep(s); }
+      if (s <= 0 || this.phase !== 'countdown') { clearInterval(this._cd); $('countdown').classList.add('hidden'); }
+    };
+    t(); this._cd = setInterval(t, 100);
+  },
+  renderLobby() {
+    const host = !!this.hostGame, r = this.rules || { goal: 'frags', frags: 10, minutes: 5 };
+    $('lobbyCode').textContent = this.code;
+    $('lobbyCount').textContent = this.players.filter(p => !p.bot).length;
+    $('lobbyPlayers').innerHTML = this.players.filter(p => !p.bot).map(p =>
+      `<span class="${p.team === 'R' ? 'tR' : p.team === 'B' ? 'tB' : ''}">${esc(p.name)}${this.detectMode === 'markers' ? ' №' + p.marker : p.hasProfile ? ' ✓' : ' · снимается…'}${p.id === this.me ? ' (ты)' : ''}</span>`).join('');
+    $('lobbyHost').classList.toggle('hidden', !host); $('lobbyWait').classList.toggle('hidden', host);
+    if (host) {
+      document.querySelectorAll('#goalSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === r.goal));
+      const opts = r.goal === 'frags' ? [3, 5, 10, 15, 20] : [2, 3, 5, 10];
+      const cur = r.goal === 'frags' ? r.frags : r.minutes;
+      $('goalVal').innerHTML = opts.map(v => `<option value="${v}" ${v === cur ? 'selected' : ''}>${r.goal === 'frags' ? 'до ' + v + ' фрагов' : v + ' мин'}</option>`).join('');
+    }
+    if (!this._qrFor || this._qrFor !== this.code) {
+      this._qrFor = this.code;
+      const url = location.origin + location.pathname + '?code=' + this.code + (params.get('local') ? '&local=1' : '');
+      try { const q = qrcode(0, 'M'); q.addData(url); q.make(); $('qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); } catch (e) { $('qr').textContent = url; }
+    }
+  },
+  renderOver() {
+    $('overTitle').textContent = this.result ? this.result.title : 'Раунд окончен';
+    const rows = this.players.filter(p => !p.bot).sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+    $('overBody').innerHTML = rows.map((p, i) => `<tr><td>${i === 0 ? '🏆' : i + 1}</td><td class="${p.team === 'R' ? 'tR' : p.team === 'B' ? 'tB' : ''}">${esc(p.name)}${p.id === this.me ? ' (ты)' : ''}</td><td>${p.kills}</td><td>${p.deaths}</td></tr>`).join('');
+    $('btnAgain').classList.toggle('hidden', !this.hostGame); $('overWait').classList.toggle('hidden', !!this.hostGame);
+  },
+  renderGoal() {
+    const g = $('goalPill');
+    if (this.mode === 'solo' || this.phase !== 'play' || !this.rules) return g.classList.add('hidden');
+    g.classList.remove('hidden');
+    if (this.endsAt) { const s = Math.max(0, Math.ceil((this.endsAt - Date.now()) / 1000)); g.textContent = `⏱ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; g.style.color = s <= 30 ? '#ff4d4d' : ''; }
+    else g.textContent = `До ${this.rules.frags} фрагов`;
   },
 
   myPlayer() { return this.players.find(p => p.id === this.me); },
@@ -832,6 +1065,8 @@ const App = {
     if (performance.now() - Vision.lastAt > 300) return;
     const me = this.myPlayer();
     for (const m of Vision.markers) {
+      const pk = PICKUP_BY_ID[m.id];
+      if (pk) { this.drawPickup(x, m, pk); continue; }
       const p = this.players.find(q => q.marker === m.id);
       const friend = p && me && p.team && p.team === me.team;
       const col = !p ? (this.mode === 'solo' ? '#ffb020' : '#8a96a5') : friend ? '#3ddc84' : p.team === 'B' ? '#4da3ff' : '#ff4d4d';
@@ -843,6 +1078,22 @@ const App = {
       x.fillText(`${label} · ${m.dist.toFixed(1)} м`, m.cx, top - 10); x.shadowBlur = 0;
       if (p) { const w = 70; x.fillStyle = '#0009'; x.fillRect(m.cx - w / 2, top - 4, w, 6); x.fillStyle = col; x.fillRect(m.cx - w / 2, top - 4, w * p.hp / MAX_HP, 6); }
     }
+  },
+
+  drawPickup(x, m, kind) {
+    const P = PICKUPS[kind], near = m.dist <= 2.5;
+    x.lineWidth = 4; x.strokeStyle = P.col; x.setLineDash(near ? [] : [10, 8]); x.beginPath();
+    m.pts.forEach((pt, i) => i ? x.lineTo(pt.x, pt.y) : x.moveTo(pt.x, pt.y)); x.closePath(); x.stroke(); x.setLineDash([]);
+    x.font = '700 16px system-ui'; x.textAlign = 'center'; x.fillStyle = P.col; x.shadowColor = '#000'; x.shadowBlur = 4;
+    x.fillText(`${P.name} · ${near ? 'жми, чтобы взять' : 'подойди ближе'}`, m.cx, Math.min(...m.pts.map(q => q.y)) - 12); x.shadowBlur = 0;
+  },
+  // Тап по аптечке/патронам вблизи — подбор вместо выстрела
+  tryPickup() {
+    if (this.phase !== 'play' || !this.alive) return false;
+    Vision.detect($('video'), 1);
+    const t = Vision.target(1.6, true); if (!t) return false;
+    if (t.dist > 2.5) { toast('Подойди ближе, чтобы взять'); return true; }
+    this.send({ t: 'pickup', kind: PICKUP_BY_ID[t.id], marker: t.id }); return true;
   },
 
   drawLooksOverlay() {
@@ -877,6 +1128,7 @@ const App = {
       const sh = FX.shakeXY || [0, 0];
       $('video').style.transform = `translate(${sh[0].toFixed(1)}px,${sh[1].toFixed(1)}px) scale(${this.zoom || 1})`;
       $('rotate').classList.toggle('hidden', innerWidth >= innerHeight || this.regOpen);
+      if (now - (this._gp || 0) > 250) { this._gp = now; this.renderGoal(); }
       if (this.reloadingUntil && now >= this.reloadingUntil) { this.reloadingUntil = 0; this.ammo[this.weapon] = WEAPONS[this.weapon].mag; this.renderAmmo(); }
       if (this.firing && WEAPONS[this.weapon].auto) this.tryShoot();
       if (now - last < 66) return; last = now;                 // ~15 кадров/с на распознавание
@@ -907,6 +1159,8 @@ const App = {
     const dict = new AR.Dictionary('ARUCO_MIP_36h12'), n = +$('printCount').value; let h = '';
     for (let i = 1; i <= n; i++) for (const side of ['грудь', 'спина'])
       h += `<div class="sheet"><div class="mk">${dict.generateSVG(i)}</div><div class="num">${i}</div><div class="cap">Засада AR · игрок №${i} · ${side}<br>Не сгибай метку и не закрывай её руками</div></div>`;
+    if ($('printPickups').checked) for (const [k, P] of Object.entries(PICKUPS))
+      h += `<div class="sheet"><div class="mk">${dict.generateSVG(P.id)}</div><div class="num" style="color:${k === 'med' ? '#1a9e55' : '#c98a00'}">${k === 'med' ? '✚ ' : '▮▮ '}${P.name}</div><div class="cap">Засада AR · повесь на стену в укромном месте.<br>Подойди ближе 2,5 м, наведи прицел и нажми. Перезарядка ${P.cd / 1000} с.</div></div>`;
     $('sheets').innerHTML = h;
   },
 };
