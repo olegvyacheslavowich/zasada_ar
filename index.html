@@ -498,7 +498,7 @@ class HybridNet extends Net {
     const cl = await mqttConnect(url, { will: { topic: T + '/meta', payload: '', retain: true, qos: 1 } }, 10000);
     const prev = await readRetained(cl, T + '/meta', 2500);
     if (prev) { try { if (Date.now() - JSON.parse(prev).ts < 6 * 3600e3) { cl.end(true); throw new Error('busy'); } } catch (e) { if (e.message === 'busy') throw e; } }
-    cl.subscribe(T + '/h', { qos: 0 });
+    cl.subscribe(T + '/h', { qos: 1 });
     cl.on('message', (t, buf) => {
       if (t !== T + '/h') return;
       let d; try { d = JSON.parse(buf.toString()); } catch (e) { return; }
@@ -549,7 +549,7 @@ class HybridNet extends Net {
     const cl = await mqttConnect(url, { will: { topic: T + '/h', payload: JSON.stringify({ from: this.myId, m: { t: '_bye' } }), qos: 0 } }, 10000);
     const meta = await readRetained(cl, T + '/meta', 5000);
     if (!meta || this.via) { cl.end(true); return null; }
-    cl.subscribe(T + '/a', { qos: 0 });
+    cl.subscribe(T + '/a', { qos: 1 });
     cl.on('message', (t, buf) => {
       if (this.relay !== cl) return;
       if (t === T + '/meta' && !buf.length) return this.emit('hostGone');
@@ -561,11 +561,11 @@ class HybridNet extends Net {
 
   toHost(m) {
     if (this.via === 'P2P') { this.hostConn && this.hostConn.open && this.hostConn.send(m); }
-    else if (this.relay) this.relay.publish(this.T + '/h', JSON.stringify({ from: this.myId, m }));
+    else if (this.relay) this.relay.publish(this.T + '/h', JSON.stringify({ from: this.myId, m }), { qos: 1 });
   }
   broadcast(m) {
     for (const c of this.conns.values()) if (c.open) c.send(m);
-    if (this.relayClients.size) { const s = JSON.stringify(m); for (const b of this.brokers) b.publish(this.T + '/a', s); }
+    if (this.relayClients.size) { const s = JSON.stringify(m); for (const b of this.brokers) b.publish(this.T + '/a', s, { qos: 1 }); }
   }
   close() {
     try { this.peer && this.peer.destroy(); } catch (e) {}
@@ -664,7 +664,8 @@ class HostGame {
     for (const p of Object.values(this.players)) if (!p.alive && now >= p.respawnAt) {
       Object.assign(p, { alive: true, hp: MAX_HP, protUntil: now + PROTECT_MS }); ch = true; this.direct(p.id, { t: 'respawn', prot: PROTECT_MS });
     }
-    if (ch) this.sync();
+    // раз в 2 с рассылаем состояние целиком: если сообщение потерялось в сети, игрок всё равно догонит
+    if (ch || now - (this.lastSync || 0) > 2000) this.sync();
     if (this.phase === 'play' && this.endsAt && now >= this.endsAt) this.finish('time');
   }
 
@@ -710,14 +711,14 @@ class HostGame {
   direct(id, m) { m.to = id; if (id === 'host') App.onMsg(m); else if (!String(id).startsWith('bot')) this.net.broadcast(m); }
   event(text) { const m = { t: 'feed', text }; App.onMsg(m); this.net.broadcast(m); }
   sync() {
-    const now = Date.now();
+    const now = Date.now(); this.lastSync = now;
     const m = { t: 'state', mode: this.mode, phase: this.phase, rules: this.rules, result: this.result,
       startsIn: this.phase === 'countdown' ? this.startsAt - now : 0, endsIn: this.phase === 'play' && this.endsAt ? this.endsAt - now : 0,
       players: Object.values(this.players).map(({ profile, ...p }) => ({ ...p, hasProfile: !!profile, prot: Math.max(0, p.protUntil - now) })) };
     App.onMsg(m); this.net.broadcast(m);
   }
   onMsg(m, from) {
-    if (m.t === 'join') { const r = this.addPlayer(from, m); this.direct(from, { t: 'joinResult', ...r }); }
+    if (m.t === 'join') { const r = this.players[from] ? { ok: true } : this.addPlayer(from, m); this.direct(from, { t: 'joinResult', ...r }); if (r.ok) { this.sync(); this.syncProfiles(); } }
     else if (m.t === 'shot') this.shot(from, m);
     else if (m.t === 'weapon') this.setWeapon(from, m.weapon);
     else if (m.t === 'profile') this.setProfile(from, m.profile);
@@ -862,7 +863,10 @@ const App = {
         $('menuErr').textContent = '';
         this.me = this.net.myId;
         this.net.toHost({ t: 'join', name, marker, team, weapon: this.weapon });
-        await new Promise((res, rej) => { this._joinWait = res; setTimeout(() => rej(new Error('создатель игры не ответил. Попробуй ещё раз')), 9000); });
+        await new Promise((res, rej) => {
+          this._joinWait = res; let n = 0;
+          const again = setInterval(() => { if (!this._joinWait) return clearInterval(again); if (++n > 4) { clearInterval(again); rej(new Error('создатель игры не ответил. Попробуй ещё раз')); } else this.net.toHost({ t: 'join', name, marker, team, weapon: this.weapon }); }, 2500);
+        });
       } else {
         this.net = new NetCls();
         if (mode === 'host') $('menuErr').textContent = 'Создаю игру и подключаю каналы связи… (до 10 с)';
