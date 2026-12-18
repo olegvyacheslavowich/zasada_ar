@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<title>Засада AR</title>
+<style>
+  :root { --acc:#ffb020; --red:#ff4d4d; --blue:#4da3ff; --bg:#0b0f14; --card:#151b23; --txt:#e8eef5; --mut:#8a96a5; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--txt); font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; overflow:hidden; }
+  button { font:inherit; color:inherit; border:0; border-radius:12px; padding:14px 18px; background:#26303c; cursor:pointer; }
+  button.main { background:var(--acc); color:#1a1200; font-weight:700; }
+  input,select { font:inherit; color:var(--txt); background:#0e141b; border:1px solid #2b3643; border-radius:10px; padding:12px; width:100%; }
+  .hidden { display:none !important; }
+
+  /* Меню */
+  #menu { position:fixed; inset:0; overflow:auto; padding:24px 18px calc(24px + env(safe-area-inset-bottom)); }
+  #menu .wrap { max-width:440px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
+  h1 { margin:8px 0 0; font-size:34px; letter-spacing:1px; }
+  h1 span { color:var(--acc); }
+  .sub { color:var(--mut); margin:0 0 6px; }
+  .card { background:var(--card); border-radius:16px; padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .row { display:flex; gap:10px; }
+  .row > * { flex:1; }
+  label { font-size:13px; color:var(--mut); }
+  .seg { display:flex; gap:6px; }
+  .seg button { flex:1; padding:10px 6px; font-size:14px; }
+  .seg button.on { outline:2px solid var(--acc); background:#2f2715; }
+  .err { color:var(--red); min-height:1.4em; font-size:14px; }
+  .tip { font-size:13px; color:var(--mut); }
+
+  /* Игра */
+  #game { position:fixed; inset:0; background:#000; touch-action:none; user-select:none; -webkit-user-select:none; }
+  #video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transform-origin:50% 50%; transition:transform .15s; }
+  #overlay { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  #cross { position:absolute; left:50%; top:50%; width:64px; height:64px; margin:-32px 0 0 -32px; pointer-events:none; }
+  #cross.lock circle, #cross.lock line { stroke:var(--red); }
+  #hitmark { position:absolute; left:50%; top:50%; width:40px; height:40px; margin:-20px 0 0 -20px; opacity:0; pointer-events:none; }
+  #hitmark.show { animation:hm .35s ease-out; }
+  @keyframes hm { 0%{opacity:1; transform:scale(1.3)} 100%{opacity:0; transform:scale(1)} }
+  #dmgpop { position:absolute; left:50%; top:calc(50% - 60px); transform:translateX(-50%); font-weight:800; font-size:22px; color:#fff; text-shadow:0 2px 6px #000; opacity:0; pointer-events:none; }
+  #dmgpop.show { animation:dp .6s ease-out; }
+  @keyframes dp { 0%{opacity:1; margin-top:0} 100%{opacity:0; margin-top:-30px} }
+  #vignette { position:absolute; inset:0; pointer-events:none; box-shadow:inset 0 0 120px 40px rgba(255,0,0,.75); opacity:0; transition:opacity .4s; }
+  #vignette.on { opacity:1; transition:none; }
+  #flash { position:absolute; inset:0; background:rgba(255,220,150,.18); opacity:0; pointer-events:none; }
+  #flash.on { opacity:1; }
+
+  .hud { position:absolute; left:0; right:0; padding:10px 12px; display:flex; align-items:center; gap:10px; pointer-events:none; text-shadow:0 1px 3px #000; }
+  .hud * { pointer-events:auto; }
+  #top { top:0; padding-top:calc(10px + env(safe-area-inset-top)); background:linear-gradient(#000a,#0000); }
+  #bottom { bottom:0; padding-bottom:calc(12px + env(safe-area-inset-bottom)); flex-direction:column; align-items:stretch; background:linear-gradient(#0000,#000b); }
+  .pill { background:#000a; border-radius:999px; padding:6px 12px; font-size:14px; white-space:nowrap; }
+  #hpbar { flex:1; height:12px; background:#0008; border-radius:6px; overflow:hidden; border:1px solid #fff3; }
+  #hpfill { height:100%; width:100%; background:linear-gradient(90deg,#3ddc84,#9be15d); transition:width .2s; }
+  #hpfill.low { background:linear-gradient(90deg,#ff4d4d,#ff8a4d); }
+  .stats { display:flex; align-items:center; gap:10px; }
+  #ammo { font-size:28px; font-weight:800; min-width:90px; text-align:right; }
+  #ammo small { font-size:14px; color:#ccc; font-weight:600; }
+  #weapons { display:flex; gap:6px; }
+  #weapons button { flex:1; padding:8px 4px; font-size:12px; background:#000a; border:1px solid #fff2; border-radius:10px; line-height:1.2; }
+  #weapons button b { display:block; font-size:15px; }
+  #weapons button.on { border-color:var(--acc); background:#2f2715cc; }
+  #reloadBtn { background:#000a; border:1px solid #fff3; padding:8px 12px; font-size:14px; }
+  #feed { position:absolute; right:10px; top:calc(56px + env(safe-area-inset-top)); display:flex; flex-direction:column; align-items:flex-end; gap:4px; pointer-events:none; }
+  #feed div { background:#000a; padding:4px 10px; border-radius:8px; font-size:13px; animation:fd 5s forwards; }
+  @keyframes fd { 0%,85%{opacity:1} 100%{opacity:0} }
+  #toast { position:absolute; left:50%; top:calc(50% + 50px); transform:translateX(-50%); background:#000b; padding:6px 14px; border-radius:10px; font-size:15px; opacity:0; transition:opacity .3s; pointer-events:none; white-space:nowrap; }
+  #toast.on { opacity:1; transition:none; }
+
+  .modal { position:absolute; inset:0; background:#000c; display:flex; align-items:center; justify-content:center; padding:20px; z-index:5; }
+  .modal .card { width:100%; max-width:420px; max-height:80vh; overflow:auto; }
+  #dead h2 { margin:0; color:var(--red); font-size:32px; text-align:center; }
+  #dead p { text-align:center; margin:0; }
+  #respawnIn { font-size:48px; font-weight:800; text-align:center; }
+  table { width:100%; border-collapse:collapse; font-size:15px; }
+  td,th { padding:6px 4px; text-align:left; border-bottom:1px solid #fff1; }
+  th { color:var(--mut); font-weight:500; font-size:13px; }
+  .tR { color:var(--red); } .tB { color:var(--blue); }
+
+  /* Печать меток */
+  #print { position:fixed; inset:0; overflow:auto; background:#fff; color:#000; z-index:10; }
+  #print .bar { position:sticky; top:0; background:#eee; padding:10px; display:flex; gap:10px; align-items:center; }
+  #print .bar button { background:#222; color:#fff; padding:10px 14px; }
+  .sheet { width:210mm; height:290mm; margin:0 auto; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6mm; page-break-after:always; break-after:page; border-bottom:1px dashed #ccc; }
+  .sheet .mk { width:180mm; height:180mm; }
+  .sheet .mk svg { width:100%; height:100%; display:block; shape-rendering:crispEdges; }
+  .sheet .num { font-size:28mm; font-weight:900; line-height:1; }
+  .sheet .cap { font-size:5mm; color:#444; text-align:center; }
+  @media print {
+    @page { size:A4; margin:0; }
+    body > *:not(#print) { display:none !important; }
+    html,body { overflow:visible; height:auto; background:#fff; }
+    #print { position:static; overflow:visible; }
+    #print .bar { display:none; }
+    .sheet { border:0; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ МЕНЮ ============ -->
+<div id="menu">
+  <div class="wrap">
+    <h1>ЗАСАДА<span>·AR</span></h1>
+    <p class="sub">Лазертаг через камеру телефона. Наведи прицел на метку соперника и жми на экран.</p>
+
+    <div class="card">
+      <div><label>Твоё имя</label><input id="name" maxlength="14" placeholder="Например, Олег"></div>
+      <div class="row">
+        <div><label>Номер твоей метки</label><select id="marker"></select></div>
+        <div><label>Команда</label>
+          <select id="team"><option value="">Каждый сам за себя</option><option value="R">Красные</option><option value="B">Синие</option></select>
+        </div>
+      </div>
+      <div class="tip">Номер совпадает с листом, который у тебя на груди и спине.</div>
+    </div>
+
+    <div class="card">
+      <button class="main" id="btnHost">Создать игру</button>
+      <div class="row">
+        <input id="code" inputmode="numeric" maxlength="4" placeholder="Код из 4 цифр">
+        <button id="btnJoin">Войти</button>
+      </div>
+      <button id="btnSolo">Тренировка в одиночку</button>
+      <div class="err" id="menuErr"></div>
+    </div>
+
+    <div class="card">
+      <button id="btnPrint">Распечатать метки игроков</button>
+      <div class="tip">Каждому игроку нужны 2 листа A4 со своим номером: один на грудь, другой на спину. Печатай без масштабирования, лист не сгибай.</div>
+    </div>
+
+    <div class="card tip">
+      Как это работает: телефоны находят друг друга по коду игры. Для этого нужен интернет только на момент входа, дальше выстрелы идут напрямую между телефонами по Wi‑Fi. Камера распознаёт метку и по номеру понимает, в кого ты попал.
+    </div>
+  </div>
+</div>
+
+<!-- ============ ИГРА ============ -->
+<div id="game" class="hidden">
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="overlay"></canvas>
+  <div id="flash"></div>
+  <div id="vignette"></div>
+  <svg id="cross" viewBox="0 0 64 64" fill="none" stroke="#fff" stroke-width="2.5">
+    <circle cx="32" cy="32" r="14" stroke-opacity=".9"/>
+    <line x1="32" y1="4" x2="32" y2="20"/><line x1="32" y1="44" x2="32" y2="60"/>
+    <line x1="4" y1="32" x2="20" y2="32"/><line x1="44" y1="32" x2="60" y2="32"/>
+    <circle cx="32" cy="32" r="1.8" fill="#fff" stroke="none"/>
+  </svg>
+  <svg id="hitmark" viewBox="0 0 40 40" stroke="#fff" stroke-width="4" stroke-linecap="round">
+    <line x1="6" y1="6" x2="15" y2="15"/><line x1="34" y1="6" x2="25" y2="15"/>
+    <line x1="6" y1="34" x2="15" y2="25"/><line x1="34" y1="34" x2="25" y2="25"/>
+  </svg>
+  <div id="dmgpop"></div>
+  <div id="toast"></div>
+  <div id="feed"></div>
+
+  <div class="hud" id="top">
+    <span class="pill" id="roomPill">…</span>
+    <span class="pill" id="scorePill">0 / 0</span>
+    <span style="flex:1"></span>
+    <button class="pill" id="btnBoard">Счёт</button>
+    <button class="pill" id="btnExit">Выйти</button>
+  </div>
+
+  <div class="hud" id="bottom">
+    <div class="stats">
+      <span id="hpText" style="min-width:42px;font-weight:700">100</span>
+      <div id="hpbar"><div id="hpfill"></div></div>
+      <button id="reloadBtn">Перезарядка</button>
+      <div id="ammo">12<small>/12</small></div>
+    </div>
+    <div id="weapons"></div>
+  </div>
+
+  <div class="modal hidden" id="dead">
+    <div class="card">
+      <h2>ТЕБЯ ПОДСТРЕЛИЛИ</h2>
+      <p id="killedBy"></p>
+      <div id="respawnIn">8</div>
+      <p class="tip">Отойди в укрытие. Пока ждёшь, можно сменить оружие.</p>
+    </div>
+  </div>
+
+  <div class="modal hidden" id="board">
+    <div class="card">
+      <div class="row" style="align-items:center"><b>Счёт</b><span></span><button id="btnBoardClose" style="flex:0">Закрыть</button></div>
+      <table><thead><tr><th>#</th><th>Игрок</th><th>Фраги</th><th>Смерти</th><th>HP</th></tr></thead><tbody id="boardBody"></tbody></table>
+      <button id="btnNewRound" class="hidden">Новый раунд (обнулить счёт)</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ ПЕЧАТЬ ============ -->
+<div id="print" class="hidden">
+  <div class="bar"><button id="btnDoPrint">Печать</button><button id="btnPrintClose">Назад</button>
+    <span>Игроков: <select id="printCount"></select></span></div>
+  <div id="sheets"></div>
+</div>
+
+<script src="vendor/cv.js"></script>
+<script src="vendor/aruco.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
+<script>
+'use strict';
+/* ================= Константы ================= */
+const MAX_PLAYERS = 12;           // номера меток 1..12 = id маркеров ARUCO_MIP_36h12
+const MARKER_SIZE_M = 0.144;      // сторона чёрного квадрата: лист 180 мм, из них чёрное поле 8/10
+const CAM_FOV_LONG_DEG = 66;      // примерный угол обзора основной камеры по длинной стороне
+const MAX_HP = 100;
+const RESPAWN_MS = 8000;
+const PEER_PREFIX = 'zasada-ar-v1-';
+
+// Оружие: dmg — урон, rate — мс между выстрелами, auto — стрельба удержанием,
+// mag — магазин, reload — мс, range — дальность (м), tol — размер зоны попадания вокруг метки (в сторонах метки),
+// zoom — оптический зум прицела, falloff — во сколько раз падает урон к краю дальности.
+const WEAPONS = {
+  osa:   { name:'Оса',   kind:'пистолет',  dmg:25,  rate:300,  auto:false, mag:12, reload:1200, range:9,  tol:1.4, zoom:1,   falloff:0.6, shot:[1400, .08, .5] },
+  shkval:{ name:'Шквал', kind:'автомат',   dmg:12,  rate:110,  auto:true,  mag:30, reload:2000, range:12, tol:1.3, zoom:1,   falloff:0.6, shot:[1800, .06, .35] },
+  grom:  { name:'Гром',  kind:'дробовик',  dmg:75,  rate:900,  auto:false, mag:6,  reload:2600, range:4,  tol:2.4, zoom:1,   falloff:0.3, shot:[700,  .18, .9] },
+  igla:  { name:'Игла',  kind:'снайперка', dmg:100, rate:1600, auto:false, mag:4,  reload:3000, range:25, tol:0.9, zoom:2.2, falloff:1,   shot:[1000, .25, .8] },
+};
+function weaponDamage(w, dist) {
+  const W = WEAPONS[w]; if (!W) return 0;
+  const near = Math.min(1.5, W.range * 0.3);
+  if (dist <= near) return W.dmg;
+  const t = Math.min(1, (dist - near) / Math.max(0.1, W.range - near));
+  return Math.round(W.dmg * (1 - t * (1 - W.falloff)));
+}
+
+/* ================= Утилиты ================= */
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const params = new URLSearchParams(location.search);
+function toast(text, ms = 1200) {
+  const t = $('toast'); t.textContent = text; t.classList.add('on');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('on'), ms);
+}
+function feed(text) {
+  const d = document.createElement('div'); d.textContent = text; $('feed').prepend(d);
+  setTimeout(() => d.remove(), 5200);
+  while ($('feed').children.length > 5) $('feed').lastChild.remove();
+}
+
+/* ================= Звук (WebAudio, без файлов) ================= */
+const Sfx = {
+  ctx: null,
+  init() { if (!this.ctx) try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); },
+  noise(freq, dur, vol) {
+    const c = this.ctx; if (!c) return;
+    const len = Math.floor(c.sampleRate * dur), buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.5);
+    const src = c.createBufferSource(); src.buffer = buf;
+    const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq;
+    const g = c.createGain(); g.gain.value = vol;
+    src.connect(f).connect(g).connect(c.destination); src.start();
+  },
+  tone(freq, dur, vol = .2, type = 'square', to) {
+    const c = this.ctx; if (!c) return;
+    const o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.value = freq;
+    if (to) o.frequency.exponentialRampToValueAtTime(to, c.currentTime + dur);
+    g.gain.setValueAtTime(vol, c.currentTime); g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + dur);
+    o.connect(g).connect(c.destination); o.start(); o.stop(c.currentTime + dur);
+  },
+  shot(w) { const s = WEAPONS[w].shot; this.noise(s[0], s[1], s[2]); this.tone(160, .08, .25, 'sine', 50); },
+  hit() { this.tone(1800, .05, .15, 'square'); },
+  kill() { this.tone(900, .08, .2); setTimeout(() => this.tone(1400, .12, .2), 90); },
+  hurt() { this.tone(220, .2, .25, 'sawtooth', 90); },
+  empty() { this.tone(2400, .02, .1, 'square'); },
+  reload() { this.tone(500, .04, .15); setTimeout(() => this.tone(700, .04, .15), 180); },
+};
+
+/* ================= Сеть ================= */
+// Транспорт: PeerJS (WebRTC). Сервер peerjs нужен только для знакомства телефонов,
+// дальше данные идут напрямую (в одной Wi‑Fi сети — по локальной сети).
+// ?local=1 — тестовый режим через BroadcastChannel между вкладками одного браузера.
+class Net {
+  constructor() { this.handlers = {}; this.conns = new Map(); }
+  on(ev, fn) { this.handlers[ev] = fn; }
+  emit(ev, ...a) { this.handlers[ev] && this.handlers[ev](...a); }
+}
+class PeerNet extends Net {
+  host(code) {
+    return new Promise((res, rej) => {
+      if (!window.Peer) return rej(new Error('Не загрузилась сетевая библиотека. Нужен интернет при входе.'));
+      this.isHost = true; this.myId = 'host';
+      const p = this.peer = new Peer(PEER_PREFIX + code, { debug: 0 });
+      p.on('open', () => res());
+      p.on('error', e => { if (e.type === 'unavailable-id') rej(new Error('busy')); else this.emit('error', e); rej(e); });
+      p.on('connection', c => {
+        c.on('open', () => this.conns.set(c.peer, c));
+        c.on('data', d => this.emit('msg', d, c.peer));
+        c.on('close', () => { this.conns.delete(c.peer); this.emit('leave', c.peer); });
+      });
+      p.on('disconnected', () => p.reconnect());
+    });
+  }
+  join(code) {
+    return new Promise((res, rej) => {
+      if (!window.Peer) return rej(new Error('Не загрузилась сетевая библиотека. Нужен интернет при входе.'));
+      this.isHost = false;
+      const p = this.peer = new Peer({ debug: 0 });
+      const to = setTimeout(() => rej(new Error('Игра с таким кодом не отвечает')), 12000);
+      p.on('open', id => {
+        this.myId = id;
+        const c = this.hostConn = p.connect(PEER_PREFIX + code, { reliable: true });
+        c.on('open', () => { clearTimeout(to); res(); });
+        c.on('data', d => this.emit('msg', d, 'host'));
+        c.on('close', () => this.emit('hostGone'));
+      });
+      p.on('error', e => { clearTimeout(to); rej(e.type === 'peer-unavailable' ? new Error('Игра с таким кодом не найдена') : e); });
+    });
+  }
+  toHost(m) { this.hostConn && this.hostConn.open && this.hostConn.send(m); }
+  broadcast(m) { for (const c of this.conns.values()) if (c.open) c.send(m); }
+  close() { try { this.peer && this.peer.destroy(); } catch (e) {} }
+}
+class LocalNet extends Net {
+  host(code) {
+    this.isHost = true; this.myId = 'host';
+    this.bc = new BroadcastChannel('zasada-' + code);
+    this.bc.onmessage = e => {
+      const { from, to, m } = e.data; if (to !== 'host') return;
+      if (m && m.t === '_bye') { this.conns.delete(from); return this.emit('leave', from); }
+      this.conns.set(from, true); this.emit('msg', m, from);
+    };
+    return Promise.resolve();
+  }
+  join(code) {
+    this.isHost = false; this.myId = 'p' + Math.random().toString(36).slice(2, 8);
+    this.bc = new BroadcastChannel('zasada-' + code);
+    this.bc.onmessage = e => { const { to, m } = e.data; if (to === '*' || to === this.myId) this.emit('msg', m, 'host'); };
+    addEventListener('beforeunload', () => this.toHost({ t: '_bye' }));
+    return Promise.resolve();
+  }
+  toHost(m) { this.bc.postMessage({ from: this.myId, to: 'host', m }); }
+  broadcast(m) { this.bc.postMessage({ from: 'host', to: '*', m }); }
+  close() { if (!this.isHost) this.toHost({ t: '_bye' }); this.bc && this.bc.close(); }
+}
+
+/* ================= Логика хоста (сервер в телефоне создателя) ================= */
+class HostGame {
+  constructor(net, solo) {
+    this.net = net; this.solo = solo; this.players = {}; // id -> {id,name,marker,team,weapon,hp,kills,deaths,alive,respawnAt,bot}
+    setInterval(() => this.tick(), 250);
+  }
+  addPlayer(id, info) {
+    const marker = Math.max(1, Math.min(MAX_PLAYERS, info.marker | 0));
+    const taken = Object.values(this.players).find(p => p.marker === marker && p.id !== id && !p.bot);
+    if (taken) return { error: `Метка №${marker} уже у игрока «${taken.name}». Выбери другой номер.` };
+    for (const p of Object.values(this.players)) if (p.bot && p.marker === marker) delete this.players[p.id];
+    this.players[id] = { id, name: String(info.name || 'Игрок').slice(0, 14), marker, team: info.team === 'R' || info.team === 'B' ? info.team : '',
+      weapon: WEAPONS[info.weapon] ? info.weapon : 'osa', hp: MAX_HP, kills: 0, deaths: 0, alive: true, respawnAt: 0 };
+    this.event(`${this.players[id].name} в игре (метка №${marker})`);
+    this.sync(); return { ok: true };
+  }
+  removePlayer(id) { const p = this.players[id]; if (!p) return; delete this.players[id]; this.event(`${p.name} вышел`); this.sync(); }
+  shot(fromId, m) {
+    const s = this.players[fromId]; if (!s || !s.alive || !WEAPONS[m.weapon]) return;
+    let v = Object.values(this.players).find(p => p.marker === m.marker);
+    if (!v && this.solo) { // тренировка: любая метка — мишень
+      const id = 'bot' + m.marker;
+      v = this.players[id] = { id, bot: true, name: 'Мишень ' + m.marker, marker: m.marker, team: '', weapon: '', hp: MAX_HP, kills: 0, deaths: 0, alive: true, respawnAt: 0 };
+    }
+    if (!v || v.id === fromId || !v.alive) return;
+    if (s.team && s.team === v.team) return this.direct(fromId, { t: 'ff' });
+    const dmg = weaponDamage(m.weapon, +m.dist || 0); if (dmg <= 0) return;
+    v.hp = Math.max(0, v.hp - dmg);
+    this.direct(fromId, { t: 'hitConfirm', dmg, kill: v.hp === 0, victim: v.name });
+    this.direct(v.id, { t: 'hurt', dmg, by: s.name });
+    if (v.hp === 0) {
+      v.alive = false; v.deaths++; v.respawnAt = Date.now() + (v.bot ? 3000 : RESPAWN_MS); s.kills++;
+      this.event(`${s.name} ⟶ ${v.name} (${WEAPONS[m.weapon].name})`);
+      this.direct(v.id, { t: 'died', by: s.name, weapon: WEAPONS[m.weapon].name, respawnAt: RESPAWN_MS });
+    }
+    this.sync();
+  }
+  setWeapon(id, w) { const p = this.players[id]; if (p && WEAPONS[w]) { p.weapon = w; this.sync(); } }
+  newRound() { for (const p of Object.values(this.players)) Object.assign(p, { hp: MAX_HP, kills: 0, deaths: 0, alive: true }); this.event('Новый раунд!'); this.sync(); }
+  tick() {
+    let ch = false;
+    for (const p of Object.values(this.players)) if (!p.alive && Date.now() >= p.respawnAt) { p.alive = true; p.hp = MAX_HP; ch = true; this.direct(p.id, { t: 'respawn' }); }
+    if (ch) this.sync();
+  }
+  direct(id, m) { m.to = id; if (id === 'host') App.onMsg(m); else if (!String(id).startsWith('bot')) this.net.broadcast(m); }
+  event(text) { const m = { t: 'feed', text }; App.onMsg(m); this.net.broadcast(m); }
+  sync() { const m = { t: 'state', players: Object.values(this.players) }; App.onMsg(m); this.net.broadcast(m); }
+  onMsg(m, from) {
+    if (m.t === 'join') { const r = this.addPlayer(from, m); this.direct(from, { t: 'joinResult', ...r }); }
+    else if (m.t === 'shot') this.shot(from, m);
+    else if (m.t === 'weapon') this.setWeapon(from, m.weapon);
+  }
+}
+
+/* ================= Распознавание меток ================= */
+const Vision = {
+  detector: null, canvas: document.createElement('canvas'), ctx: null,
+  markers: [], lastAt: 0, busy: false, k: 1,
+  init() {
+    this.detector = new AR.Detector({ dictionaryName: 'ARUCO_MIP_36h12', maxHammingDistance: 4 });
+    this.ctx = this.canvas.getContext('2d', { willReadFrequently: true });
+  },
+  // Видимая часть видео (object-fit: cover + зум) в координатах кадра камеры
+  visibleRect(video, zoom) {
+    const vw = video.videoWidth, vh = video.videoHeight, W = innerWidth, H = innerHeight;
+    const scale = Math.max(W / vw, H / vh) * zoom, w = W / scale, h = H / scale;
+    return { x: (vw - w) / 2, y: (vh - h) / 2, w, h, scale, vw, vh };
+  },
+  detect(video, zoom) {
+    if (!video.videoWidth) return;
+    const r = this.visibleRect(video, zoom), W = innerWidth, H = innerHeight;
+    const k = Math.min(1, 720 / Math.max(W, H), r.scale >= 1 ? 1 : 1 / r.scale); // не больше реального разрешения
+    const dw = Math.round(W * k), dh = Math.round(H * k);
+    if (this.canvas.width !== dw || this.canvas.height !== dh) { this.canvas.width = dw; this.canvas.height = dh; }
+    this.ctx.drawImage(video, r.x, r.y, r.w, r.h, 0, 0, dw, dh);
+    const img = this.ctx.getImageData(0, 0, dw, dh);
+    const found = this.detector.detect(img);
+    const f = (Math.max(r.vw, r.vh) / 2) / Math.tan(CAM_FOV_LONG_DEG * Math.PI / 360); // фокус в пикселях кадра
+    this.markers = found.filter(m => m.id >= 1 && m.id <= MAX_PLAYERS).map(m => {
+      const pts = m.corners.map(c => ({ x: c.x / k, y: c.y / k }));
+      let side = 0; for (let i = 0; i < 4; i++) { const a = pts[i], b = pts[(i + 1) % 4]; side += Math.hypot(a.x - b.x, a.y - b.y) / 4; }
+      const cx = pts.reduce((s, p) => s + p.x, 0) / 4, cy = pts.reduce((s, p) => s + p.y, 0) / 4;
+      const sideCam = side / r.scale;
+      return { id: m.id, pts, cx, cy, side, dist: MARKER_SIZE_M * f / sideCam };
+    });
+    this.lastAt = performance.now();
+  },
+  // Цель под прицелом: эллипс вокруг метки (метка на груди, корпус шире метки)
+  target(tol) {
+    if (performance.now() - this.lastAt > 300) return null;
+    const X = innerWidth / 2, Y = innerHeight / 2; let best = null;
+    for (const m of this.markers) {
+      const rx = m.side * tol, ry = m.side * tol * 1.5;
+      const d = ((X - m.cx) / rx) ** 2 + ((Y - m.cy) / ry) ** 2;
+      if (d <= 1 && (!best || d < best.d)) best = { ...m, d };
+    }
+    return best;
+  },
+};
+
+/* ================= Клиент (каждый телефон) ================= */
+const App = {
+  net: null, hostGame: null, me: null, players: [], weapon: 'osa', ammo: {}, reloadingUntil: 0, lastShot: 0,
+  firing: false, alive: true, mode: '', code: '', stream: null,
+
+  init() {
+    const sel = $('marker'), pc = $('printCount');
+    for (let i = 1; i <= MAX_PLAYERS; i++) { sel.add(new Option('№ ' + i, i)); pc.add(new Option(i, i)); }
+    pc.value = 6;
+    $('name').value = localStorage.zasadaName || '';
+    sel.value = localStorage.zasadaMarker || 1;
+    $('team').value = localStorage.zasadaTeam || '';
+    if (params.get('code')) $('code').value = params.get('code');
+    $('btnHost').onclick = () => this.start('host');
+    $('btnJoin').onclick = () => this.start('join');
+    $('btnSolo').onclick = () => this.start('solo');
+    $('btnPrint').onclick = () => this.showPrint();
+    $('btnPrintClose').onclick = () => $('print').classList.add('hidden');
+    $('btnDoPrint').onclick = () => print();
+    pc.onchange = () => this.renderSheets();
+    $('btnExit').onclick = () => { if (confirm('Выйти из игры?')) location.href = location.pathname + (params.get('local') ? '?local=1' : ''); };
+    $('btnBoard').onclick = () => { this.renderBoard(); $('board').classList.remove('hidden'); };
+    $('btnBoardClose').onclick = () => $('board').classList.add('hidden');
+    $('btnNewRound').onclick = () => { this.hostGame && this.hostGame.newRound(); $('board').classList.add('hidden'); };
+    $('reloadBtn').onclick = e => { e.stopPropagation(); this.reload(); };
+    for (const k of Object.keys(WEAPONS)) this.ammo[k] = WEAPONS[k].mag;
+    const wb = $('weapons');
+    for (const [k, w] of Object.entries(WEAPONS)) {
+      const b = document.createElement('button'); b.dataset.w = k;
+      b.innerHTML = `<b>${esc(w.name)}</b>${esc(w.kind)}`;
+      b.onpointerdown = e => e.stopPropagation();
+      b.onclick = e => { e.stopPropagation(); this.setWeapon(k); };
+      wb.appendChild(b);
+    }
+    // Стрельба: касание в любом месте экрана (кроме кнопок)
+    const g = $('game');
+    g.addEventListener('pointerdown', e => { if (e.target.closest('button,.modal')) return; e.preventDefault(); Sfx.init(); this.firing = true; this.tryShoot(); });
+    addEventListener('pointerup', () => this.firing = false);
+    addEventListener('pointercancel', () => this.firing = false);
+    addEventListener('resize', () => this.resizeOverlay());
+    if (params.get('print')) this.showPrint();
+  },
+
+  async start(mode) {
+    Sfx.init();
+    const name = $('name').value.trim() || 'Игрок', marker = +$('marker').value, team = $('team').value;
+    localStorage.zasadaName = name; localStorage.zasadaMarker = marker; localStorage.zasadaTeam = team;
+    $('menuErr').textContent = '';
+    if (mode === 'join' && !/^\d{4}$/.test($('code').value.trim())) return $('menuErr').textContent = 'Введи код из 4 цифр с экрана создателя игры.';
+    try { await this.startCamera(); }
+    catch (e) { return $('menuErr').textContent = 'Нет доступа к камере: ' + (e.message || e.name) + '. Страница должна открываться по https.'; }
+    this.mode = mode;
+    const NetCls = params.get('local') ? LocalNet : PeerNet;
+    try {
+      if (mode === 'join') {
+        this.code = $('code').value.trim();
+        this.net = new NetCls(); this.net.on('msg', m => this.onMsg(m));
+        this.net.on('hostGone', () => { alert('Создатель игры отключился.'); location.reload(); });
+        await this.net.join(this.code);
+        this.me = this.net.myId;
+        this.net.toHost({ t: 'join', name, marker, team, weapon: this.weapon });
+      } else {
+        this.net = new NetCls();
+        for (let i = 0; i < 5; i++) {
+          this.code = mode === 'solo' ? 'solo' + Math.random().toString(36).slice(2, 7) : String(1000 + Math.floor(Math.random() * 9000));
+          try { if (mode === 'solo') { this.net = new LocalNet(); } await this.net.host(this.code); break; }
+          catch (e) { if (e.message !== 'busy' || i === 4) throw e; this.net.close(); this.net = new NetCls(); }
+        }
+        this.hostGame = new HostGame(this.net, mode === 'solo');
+        this.net.on('msg', (m, from) => this.hostGame.onMsg(m, from));
+        this.net.on('leave', id => this.hostGame.removePlayer(id));
+        this.me = 'host';
+        this.hostGame.addPlayer('host', { name, marker, team, weapon: this.weapon });
+        $('btnNewRound').classList.remove('hidden');
+      }
+    } catch (e) {
+      this.stopCamera();
+      return $('menuErr').textContent = 'Не удалось подключиться: ' + (e.message || e.type || e);
+    }
+    $('roomPill').textContent = mode === 'solo' ? 'Тренировка' : 'Код: ' + this.code;
+    $('menu').classList.add('hidden'); $('game').classList.remove('hidden');
+    this.setWeapon(this.weapon, true);
+    try { screen.orientation && screen.orientation.lock && screen.orientation.lock('portrait').catch(() => {}); } catch (e) {}
+    if (mode === 'solo') toast('Наведи прицел на распечатанную метку и жми', 3000);
+    this.loop();
+  },
+
+  async startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('браузер не даёт камеру');
+    this.stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+    const v = $('video'); v.srcObject = this.stream; await v.play().catch(() => {});
+    Vision.init(); this.resizeOverlay();
+  },
+  stopCamera() { this.stream && this.stream.getTracks().forEach(t => t.stop()); },
+  resizeOverlay() { const c = $('overlay'), d = devicePixelRatio || 1; c.width = innerWidth * d; c.height = innerHeight * d; },
+
+  send(m) { if (this.mode === 'join') this.net.toHost(m); else this.hostGame.onMsg(m, 'host'); },
+
+  onMsg(m) {
+    if (m.to && m.to !== this.me) return;
+    switch (m.t) {
+      case 'state': this.players = m.players; this.renderHud(); if (!$('board').classList.contains('hidden')) this.renderBoard(); break;
+      case 'feed': feed(m.text); break;
+      case 'joinResult': if (m.error) { alert(m.error); location.reload(); } break;
+      case 'hitConfirm': this.showHit(m.dmg, m.kill, m.victim); break;
+      case 'ff': toast('Это свой!'); break;
+      case 'hurt': this.hurt(m.dmg, m.by); break;
+      case 'died': this.died(m.by, m.weapon, m.respawnAt); break;
+      case 'respawn': this.respawn(); break;
+    }
+  },
+
+  setWeapon(k, silent) {
+    this.weapon = k;
+    document.querySelectorAll('#weapons button').forEach(b => b.classList.toggle('on', b.dataset.w === k));
+    $('video').style.transform = `scale(${WEAPONS[k].zoom})`;
+    $('cross').style.transform = `scale(${WEAPONS[k].tol / 1.4})`;
+    this.reloadingUntil = 0;
+    if (!silent) { this.lastShot = performance.now() - WEAPONS[k].rate + 400; this.send({ t: 'weapon', weapon: k }); Sfx.reload(); }
+    this.renderAmmo();
+  },
+  reload() {
+    const W = WEAPONS[this.weapon];
+    if (this.reloadingUntil || this.ammo[this.weapon] === W.mag) return;
+    this.reloadingUntil = performance.now() + W.reload; Sfx.reload(); this.renderAmmo();
+  },
+  tryShoot() {
+    if (!this.alive) return;
+    const now = performance.now(), W = WEAPONS[this.weapon];
+    if (this.reloadingUntil) return;
+    if (now - this.lastShot < W.rate) return;
+    if (this.ammo[this.weapon] <= 0) { Sfx.empty(); toast('Пусто! Перезарядка'); this.reload(); return; }
+    this.lastShot = now; this.ammo[this.weapon]--;
+    Sfx.shot(this.weapon);
+    $('flash').classList.add('on'); setTimeout(() => $('flash').classList.remove('on'), 50);
+    if (navigator.vibrate) navigator.vibrate(15);
+    // Свежий кадр в момент выстрела
+    Vision.detect($('video'), W.zoom);
+    const t = Vision.target(W.tol);
+    if (t) {
+      if (t.dist > W.range) toast(`Далеко для «${W.name}» (≈${t.dist.toFixed(1)} м)`);
+      else this.send({ t: 'shot', marker: t.id, weapon: this.weapon, dist: +t.dist.toFixed(2) });
+    }
+    if (this.ammo[this.weapon] === 0) setTimeout(() => this.reload(), 250);
+    this.renderAmmo();
+  },
+  showHit(dmg, kill, victim) {
+    Sfx.hit(); if (kill) { Sfx.kill(); toast('Фраг: ' + victim, 1500); }
+    const h = $('hitmark'); h.classList.remove('show'); void h.offsetWidth; h.classList.add('show');
+    h.style.stroke = kill ? '#ff4d4d' : '#fff';
+    const d = $('dmgpop'); d.textContent = '-' + dmg; d.classList.remove('show'); void d.offsetWidth; d.classList.add('show');
+  },
+  hurt(dmg, by) {
+    Sfx.hurt(); if (navigator.vibrate) navigator.vibrate([80, 40, 80]);
+    const v = $('vignette'); v.classList.add('on'); setTimeout(() => v.classList.remove('on'), 120);
+  },
+  died(by, weapon, ms) {
+    this.alive = false; this.firing = false;
+    $('killedBy').textContent = `${by} · ${weapon}`;
+    $('dead').classList.remove('hidden');
+    const end = Date.now() + ms;
+    clearInterval(this._ri);
+    this._ri = setInterval(() => { const s = Math.max(0, Math.ceil((end - Date.now()) / 1000)); $('respawnIn').textContent = s; if (!s) clearInterval(this._ri); }, 200);
+    if (navigator.vibrate) navigator.vibrate(600);
+  },
+  respawn() {
+    this.alive = true; clearInterval(this._ri); $('dead').classList.add('hidden');
+    for (const k of Object.keys(WEAPONS)) this.ammo[k] = WEAPONS[k].mag;
+    this.reloadingUntil = 0; this.renderAmmo(); toast('Снова в игре!');
+  },
+
+  myPlayer() { return this.players.find(p => p.id === this.me); },
+  renderHud() {
+    const p = this.myPlayer(); if (!p) return;
+    $('hpText').textContent = p.hp; $('hpfill').style.width = p.hp + '%'; $('hpfill').classList.toggle('low', p.hp <= 30);
+    $('scorePill').textContent = `Фраги ${p.kills} · Смерти ${p.deaths}`;
+    if (this.mode !== 'solo') $('roomPill').textContent = `Код ${this.code} · ${this.players.filter(x => !x.bot).length} игр.`;
+  },
+  renderAmmo() {
+    const W = WEAPONS[this.weapon];
+    $('ammo').innerHTML = this.reloadingUntil ? '<small>перезарядка…</small>' : `${this.ammo[this.weapon]}<small>/${W.mag}</small>`;
+  },
+  renderBoard() {
+    const rows = [...this.players].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+    $('boardBody').innerHTML = rows.map((p, i) => `<tr><td>${i + 1}</td><td class="${p.team === 'R' ? 'tR' : p.team === 'B' ? 'tB' : ''}">${esc(p.name)} <small style="color:#8a96a5">№${p.marker}</small>${p.id === this.me ? ' (ты)' : ''}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.alive ? p.hp : '✖'}</td></tr>`).join('');
+  },
+
+  drawOverlay(lock) {
+    const c = $('overlay'), x = c.getContext('2d'), d = devicePixelRatio || 1;
+    x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, innerWidth, innerHeight);
+    if (performance.now() - Vision.lastAt > 300) return;
+    const me = this.myPlayer();
+    for (const m of Vision.markers) {
+      const p = this.players.find(q => q.marker === m.id);
+      const friend = p && me && p.team && p.team === me.team;
+      const col = !p ? (this.mode === 'solo' ? '#ffb020' : '#8a96a5') : friend ? '#3ddc84' : p.team === 'B' ? '#4da3ff' : '#ff4d4d';
+      x.lineWidth = 3; x.strokeStyle = col; x.beginPath();
+      m.pts.forEach((pt, i) => i ? x.lineTo(pt.x, pt.y) : x.moveTo(pt.x, pt.y)); x.closePath(); x.stroke();
+      const label = p ? `${p.name}${p.alive ? '' : ' ✖'}` : (this.mode === 'solo' ? 'Мишень ' + m.id : 'Метка ' + m.id);
+      const top = Math.min(...m.pts.map(q => q.y)) - 10;
+      x.font = '600 15px system-ui'; x.textAlign = 'center'; x.fillStyle = col; x.shadowColor = '#000'; x.shadowBlur = 4;
+      x.fillText(`${label} · ${m.dist.toFixed(1)} м`, m.cx, top - 10); x.shadowBlur = 0;
+      if (p) { const w = 70; x.fillStyle = '#0009'; x.fillRect(m.cx - w / 2, top - 4, w, 6); x.fillStyle = col; x.fillRect(m.cx - w / 2, top - 4, w * p.hp / MAX_HP, 6); }
+    }
+  },
+
+  loop() {
+    let last = 0;
+    const step = now => {
+      requestAnimationFrame(step);
+      if (this.reloadingUntil && now >= this.reloadingUntil) { this.reloadingUntil = 0; this.ammo[this.weapon] = WEAPONS[this.weapon].mag; this.renderAmmo(); }
+      if (this.firing && WEAPONS[this.weapon].auto) this.tryShoot();
+      if (now - last < 66) return; last = now;                 // ~15 кадров/с на распознавание
+      const W = WEAPONS[this.weapon];
+      Vision.detect($('video'), W.zoom);
+      const t = Vision.target(W.tol);
+      const p = t && this.players.find(q => q.marker === t.id);
+      $('cross').classList.toggle('lock', !!t && (this.mode === 'solo' || !!p));
+      this.drawOverlay();
+    };
+    requestAnimationFrame(step);
+  },
+
+  showPrint() { $('print').classList.remove('hidden'); this.renderSheets(); },
+  renderSheets() {
+    const dict = new AR.Dictionary('ARUCO_MIP_36h12'), n = +$('printCount').value; let h = '';
+    for (let i = 1; i <= n; i++) for (const side of ['грудь', 'спина'])
+      h += `<div class="sheet"><div class="mk">${dict.generateSVG(i)}</div><div class="num">${i}</div><div class="cap">Засада AR · игрок №${i} · ${side}<br>Не сгибай метку и не закрывай её руками</div></div>`;
+    $('sheets').innerHTML = h;
+  },
+};
+
+App.init();
+</script>
+</body>
+</html>
