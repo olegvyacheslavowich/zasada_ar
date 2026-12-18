@@ -103,6 +103,10 @@ const FX = {
     return { ox, oy, th, u, S };
   },
   easeOut(t) { t = Math.min(1, Math.max(0, t)); return 1 - (1 - t) ** 3; },
+  // 3D-модель есть? Тогда дуло и окно выброса берём из неё
+  use3D(w) { return !!(window.Gun3D && Gun3D.has(w) && !GUNS[w].bow); },
+  muzzleAt(w, p) { const G = GUNS[w]; return (this.use3D(w) && Gun3D.muzzle(w)) || this.toWorld(p, G.muzzle[0], G.muzzle[1]); },
+  portAt(w, p) { const G = GUNS[w]; return (this.use3D(w) && Gun3D.port(w)) || this.toWorld(p, G.port[0], G.port[1]); },
   toWorld(p, lx, ly) { const c = Math.cos(p.th), s = Math.sin(p.th); lx = (lx + this.recoil) * p.u; ly *= p.u; return { x: p.ox + lx * c - ly * s, y: p.oy + lx * s + ly * c }; },
 
   // Выстрел: hit — попали ли (для искр); charge — сила натяжения лука
@@ -110,7 +114,7 @@ const FX = {
     const G = GUNS[w]; if (!G) return;
     this.recoil += G.kick; this.rise -= G.rise * (0.8 + Math.random() * 0.4); this.shake = Math.max(this.shake, G.shake);
     if (navigator.vibrate) navigator.vibrate(G.vib);
-    const p = this.pose(), m = this.toWorld(p, G.muzzle[0], G.muzzle[1]);
+    const p = this.pose(), m = this.muzzleAt(w, p);
     const cx = this.W / 2, cy = this.H / 2;
     if (G.bow) {
       this.arrows.push({ sx: m.x, sy: m.y, t: 0, dur: 0.18 + 0.25 * (1 - charge), hit });
@@ -123,10 +127,10 @@ const FX = {
       const tx = cx + (Math.random() - 0.5) * spread * 2, ty = cy + (Math.random() - 0.5) * spread * 2;
       this.tracers.push({ sx: m.x, sy: m.y, tx, ty, t: 0, dur: w === 'igla' ? 0.07 : 0.09, col: G.tracer, hit: hit && i === 0 });
     }
-    if (G.casing) setTimeout(() => this.casing(G), G.casingDelay || 0);
+    if (G.casing) setTimeout(() => this.casing(G, w), G.casingDelay || 0);
   },
-  casing(G) {
-    const p = this.pose(), e = this.toWorld(p, G.port[0], G.port[1]);
+  casing(G, w) {
+    const p = this.pose(), e = this.portAt(w, p);
     const big = G.casing === 'shell';
     this.parts.push({ type: G.casing, x: e.x, y: e.y, vx: (180 + Math.random() * 160) * (big ? 0.8 : 1), vy: -(260 + Math.random() * 160), r: Math.random() * 6, vr: (Math.random() - 0.3) * 30, life: 1.4, u: p.u, bounced: 0 });
   },
@@ -205,16 +209,20 @@ const FX = {
 
     // оружие (у снайперки вместо оружия — вид через прицел)
     const G = GUNS[this.weapon]; if (!G) return;
+    const three = this.use3D(this.weapon);
+    if (window.Gun3D) Gun3D.render(this, this.weapon, !three || this.weapon === 'igla');
     if (this.weapon === 'igla') return this.scope();
     const p = this.pose();
-    x.save(); x.translate(p.ox, p.oy); x.rotate(p.th); x.translate(this.recoil * p.u, 0); x.scale(p.u, p.u);
-    x.shadowColor = '#000a'; x.shadowBlur = 14; x.shadowOffsetY = 6;
-    G.draw(x, G.bow ? (this.arrowReady && this.reloadP === 0 ? this.bowDraw : -1) : 0);
-    x.restore();
+    if (!three) {
+      x.save(); x.translate(p.ox, p.oy); x.rotate(p.th); x.translate(this.recoil * p.u, 0); x.scale(p.u, p.u);
+      x.shadowColor = '#000a'; x.shadowBlur = 14; x.shadowOffsetY = 6;
+      G.draw(x, G.bow ? (this.arrowReady && this.reloadP === 0 ? this.bowDraw : -1) : 0);
+      x.restore();
+    }
 
     // вспышка у дула
     if (this.flash > 0 && !G.bow) {
-      const m = this.toWorld(p, G.muzzle[0], G.muzzle[1]), r = p.u * (this.weapon === 'grom' ? 30 : 20) * (0.6 + this.flash * 0.6);
+      const m = this.muzzleAt(this.weapon, p), r = p.u * (this.weapon === 'grom' ? 30 : 20) * (0.6 + this.flash * 0.6) * (three ? 1.4 : 1);
       const g = x.createRadialGradient(m.x, m.y, 0, m.x, m.y, r * 1.6); g.addColorStop(0, `rgba(255,250,220,${this.flash})`); g.addColorStop(0.4, `rgba(255,190,80,${this.flash * 0.8})`); g.addColorStop(1, 'rgba(255,120,0,0)');
       x.fillStyle = g; x.beginPath(); x.arc(m.x, m.y, r * 1.6, 0, 7); x.fill();
       x.save(); x.translate(m.x, m.y); x.rotate(this.flashRot); x.fillStyle = `rgba(255,240,200,${this.flash})`; x.beginPath();

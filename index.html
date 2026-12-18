@@ -39,7 +39,7 @@
   /* Игра */
   #game { position:fixed; inset:0; background:#000; touch-action:none; user-select:none; -webkit-user-select:none; }
   #video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transform-origin:50% 50%; }
-  #overlay, #fx { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  #overlay, #fx, #gun3d { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
   #cross.bloom { animation:bl .2s ease-out; }
   @keyframes bl { 0%{scale:1.45} 100%{scale:1} }
   #rotate { position:absolute; inset:0; z-index:7; background:#0b0f14f2; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; text-align:center; padding:24px; }
@@ -193,6 +193,7 @@
 <div id="game" class="hidden">
   <video id="video" playsinline muted autoplay></video>
   <canvas id="overlay"></canvas>
+  <canvas id="gun3d"></canvas>
   <canvas id="fx"></canvas>
   <div id="flash"></div>
   <div id="vignette"></div>
@@ -256,6 +257,7 @@
         <div class="lobbyMain">
           <b>Лобби · <span id="lobbyCount">1</span> игр.</b>
           <div id="lobbyPlayers"></div>
+          <div id="lobbyNet" class="tip"></div>
           <div id="lobbyHost" class="hidden">
             <div class="seg" id="goalSeg">
               <button data-v="frags" class="on">До фрагов</button>
@@ -318,6 +320,7 @@
   <div id="sheets"></div>
 </div>
 
+<script type="importmap">{ "imports": { "three": "./vendor/three/three.module.js" } }</script>
 <script src="vendor/cv.js"></script>
 <script src="vendor/qrcode/qrcode.js"></script>
 <script src="vendor/aruco.js"></script>
@@ -325,6 +328,7 @@
 <script src="vendor/mqtt/mqtt.min.js"></script>
 <script src="looks.js"></script>
 <script src="fx.js"></script>
+<script type="module" src="gun3d.js"></script>
 <script>
 'use strict';
 /* ================= Константы ================= */
@@ -433,11 +437,15 @@ class Net {
 // Сеть «два канала»: напрямую через WebRTC (PeerJS) и запасной — через публичный MQTT-брокер по wss.
 // Напрямую быстрее, но часто не пробивается: изоляция клиентов в Wi‑Fi, мобильный интернет, разные сети.
 // Запасной канал работает везде, где открываются сайты (задержка ~0.1–0.3 с — для лазертага достаточно).
-const MQTT_BROKERS = params.get('broker') ? [params.get('broker')] : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+// shiftr.io работает на порту 443 — проходит там, где нестандартные порты 8084/8884 закрыты (мобильные сети, офисы)
+const MQTT_BROKERS = params.get('broker') ? [params.get('broker')] : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://public:public@public.cloud.shiftr.io'];
+const brokerName = u => u.includes('emqx') ? 'EMQX' : u.includes('hivemq') ? 'HiveMQ' : u.includes('shiftr') ? 'shiftr' : 'свой';
 const topicOf = code => 'zasada-ar/v1/' + code;
 function mqttConnect(url, opts = {}, timeout = 6000) {
   return new Promise((res, rej) => {
     if (!window.mqtt) return rej(new Error('нет mqtt'));
+    const m = url.match(/^(wss?:\/\/)([^:@/]+):([^@/]+)@(.*)$/);           // логин:пароль в адресе
+    if (m) { url = m[1] + m[4]; opts = { username: decodeURIComponent(m[2]), password: decodeURIComponent(m[3]), ...opts }; }
     const cl = mqtt.connect(url, { clientId: 'zas_' + Math.random().toString(36).slice(2, 10), clean: true, connectTimeout: timeout, reconnectPeriod: 2000, keepalive: 20, ...opts });
     const to = setTimeout(() => { cl.end(true); rej(new Error('timeout ' + url)); }, timeout);
     cl.once('connect', () => { clearTimeout(to); res(cl); });
@@ -453,7 +461,7 @@ function readRetained(cl, topic, ms = 900) {
   });
 }
 class HybridNet extends Net {
-  constructor() { super(); this.brokers = []; this.relayClients = new Set(); this.via = ''; }
+  constructor() { super(); this.brokers = []; this.relayClients = new Set(); this.via = ''; this.status = {}; }
 
   /* ---------- хост ---------- */
   async host(code) {
@@ -463,6 +471,10 @@ class HybridNet extends Net {
     if (relays.some(r => r.status === 'rejected' && r.reason && r.reason.message === 'busy')) { this.close(); throw new Error('busy'); }
     let peerOk;
     try { peerOk = await peerP; } catch (e) { this.close(); throw e; }
+    this.status.P2P = peerOk;
+    MQTT_BROKERS.forEach((u, i) => { this.status[brokerName(u)] = relays[i].status === 'fulfilled'; });
+    // не подключившиеся брокеры пробуем снова в фоне
+    this.retryTimer = setInterval(() => MQTT_BROKERS.forEach(u => { const n = brokerName(u); if (!this.status[n] && !this['_try' + n]) { this['_try' + n] = true; this.relayHost(u).then(() => { this.status[n] = true; this.emit('status'); }, () => {}).finally(() => { this['_try' + n] = false; }); } }), 15000);
     if (!peerOk && !this.brokers.length) throw new Error('нет связи с сервером. Проверь интернет');
     this.via = [peerOk && 'P2P', this.brokers.length && 'сервер'].filter(Boolean).join(' + ');
   }
@@ -559,7 +571,7 @@ class HybridNet extends Net {
     try { this.peer && this.peer.destroy(); } catch (e) {}
     if (this.relay) { try { this.toHost({ t: '_bye' }); this.relay.end(); } catch (e) {} }
     for (const b of this.brokers) { try { b.publish(this.T + '/meta', '', { retain: true, qos: 1 }); b.end(); } catch (e) {} }
-    clearInterval(this.metaTimer);
+    clearInterval(this.metaTimer); clearInterval(this.retryTimer);
   }
 }
 class LocalNet extends Net {
@@ -861,6 +873,7 @@ const App = {
         this.hostGame = new HostGame(this.net, mode === 'solo', this.detectMode);
         this.net.on('msg', (m, from) => this.hostGame.onMsg(m, from));
         this.net.on('leave', id => this.hostGame.removePlayer(id));
+        this.net.on('status', () => { if (this.phase === 'lobby') this.renderLobby(); });
         this.me = 'host';
         this.hostGame.addPlayer('host', { name, marker, team, weapon: this.weapon });
         $('btnNewRound').classList.remove('hidden');
@@ -1114,6 +1127,8 @@ const App = {
   renderLobby() {
     const host = !!this.hostGame, r = this.rules || { goal: 'frags', frags: 10, minutes: 5 };
     $('lobbyCode').textContent = this.code;
+    const st = this.net && this.net.status;
+    $('lobbyNet').textContent = host && st ? 'Каналы связи: ' + Object.entries(st).map(([k, v]) => `${k} ${v ? '✓' : '✗'}`).join(' · ') : (this.net && this.net.via ? 'Ты подключён через: ' + this.net.via : '');
     $('lobbyCount').textContent = this.players.filter(p => !p.bot).length;
     $('lobbyPlayers').innerHTML = this.players.filter(p => !p.bot).map(p =>
       `<span class="${p.team === 'R' ? 'tR' : p.team === 'B' ? 'tB' : ''}">${esc(p.name)}${this.detectMode === 'markers' ? ' №' + p.marker : p.hasProfile ? ' ✓' : ' · снимается…'}${p.id === this.me ? ' (ты)' : ''}</span>`).join('');
